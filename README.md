@@ -53,6 +53,8 @@ super + t
 
 The popup translates whatever is highlighted (the primary selection, or the clipboard when nothing is highlighted). It never appears on its own, and it never touches your clipboard unless you copy.
 
+The popup follows the mouse, a little below and to the right of it, so moving the mouse moves it off the text you are reading. Press `space` to pin it where it is; a small dot in the header shows it is pinned. A pinned popup can be dragged anywhere with the left mouse button. Press `space` again and it follows the mouse once more. Every new popup starts out following.
+
 Keys while the popup is open:
 
 1. `y` copy the translation, `Y` copy the original
@@ -61,8 +63,9 @@ Keys while the popup is open:
 4. `t` translate into another language: type to filter, arrows to choose, Enter to translate
 5. `a` show or hide the full dictionary, definitions and examples
 6. `r` retry after an error
-7. `j` and `k`, arrows or the mouse wheel to scroll long text
-8. `Escape` or a click anywhere outside to close (the click still reaches what you clicked)
+7. `j` and `k`, arrows or the mouse wheel (while pinned) to scroll long text
+8. `space` pin the popup in place, or let it follow the mouse again
+9. `Escape` or a click anywhere outside to close (the click still reaches what you clicked)
 
 Every button in the popup can also be clicked.
 
@@ -95,6 +98,7 @@ alternatives = "a"
 retry = "r"
 close = "Escape"
 popup = "super+t"
+pin = "space"
 ```
 
 Set `keys.popup` to the same shortcut you bound to `pock popup`. While the popup is open pock holds the keyboard, so pressing that shortcut again reopens the popup with the new selection, and any other Super, Alt or Ctrl shortcut closes the popup so your window manager keys keep working.

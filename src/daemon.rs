@@ -16,6 +16,7 @@ use crate::history::{Origin, Store};
 use crate::ipc::{Request, Response, Server};
 use crate::model::Translation;
 use crate::popup::render::{Frame, Renderer, hit, to_bgra};
+use crate::popup::motion::Motion;
 use crate::popup::{Action, Controller, Effect, PickerInput, SCROLL_STEP};
 use crate::route;
 use crate::speech::Speaker;
@@ -101,6 +102,10 @@ struct Daemon {
     monitor: Monitor,
     rounded: bool,
     speaking: Option<u64>,
+    motion: Motion,
+    monitors: Vec<Monitor>,
+    pointer_moved: bool,
+    raw_motion: bool,
 }
 
 fn now() -> i64 {
@@ -191,6 +196,10 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
         monitor: Monitor { x: 0, y: 0, w: 1920, h: 1080 },
         rounded: false,
         speaking: None,
+        motion: Motion::default(),
+        monitors: Vec::new(),
+        pointer_moved: false,
+        raw_motion: false,
     };
     daemon.event_loop()
 }
@@ -208,6 +217,11 @@ impl Daemon {
             }
             while let Some(ev) = self.conn.poll_for_event()? {
                 self.handle_event(ev)?;
+            }
+            if std::mem::take(&mut self.pointer_moved)
+                && let Err(e) = self.track()
+            {
+                eprintln!("pock: {e}");
             }
         }
     }
@@ -261,13 +275,14 @@ impl Daemon {
 
     fn open(&mut self, text: Option<String>) -> Result<(), DaemonError> {
         self.anchor = x11::pointer(self.conn.as_ref(), self.root)?;
-        let monitors = x11::monitors(self.conn.as_ref(), self.root)?;
-        self.monitor = x11::monitor_at(&monitors, self.anchor);
+        self.monitors = x11::monitors(self.conn.as_ref(), self.root)?;
+        self.monitor = x11::monitor_at(&self.monitors, self.anchor);
         self.rounded = self.window.is_argb() && x11::compositor_running(self.conn.as_ref(), self.screen).unwrap_or(false);
         let text = match text {
             Some(t) => Some(t),
             None => self.read_selection_text()?,
         };
+        self.motion.reset();
         let effects = self.controller.open(text);
         self.run(effects);
         if self.window.is_visible() && !x11::grab_keyboard(self.conn.as_ref(), self.window.id, GRAB_ATTEMPTS)? {
@@ -340,6 +355,8 @@ impl Daemon {
                 self.window.hide(self.conn.as_ref())?;
                 x11::ungrab_keyboard(self.conn.as_ref())?;
                 self.frame = None;
+                self.motion.reset();
+                self.set_raw_motion(false);
             }
             Effect::Redraw => self.redraw()?,
         }
@@ -352,10 +369,49 @@ impl Daemon {
         let max_h = (self.monitor.h as f32 * cfg.popup.max_height_ratio).max(120.0) as u32;
         let frame = self.renderer.render(popup, &self.settings.theme, &cfg.popup, &cfg.keys, max_h, self.rounded);
         let (w, h) = (frame.pixmap.width() as u16, frame.pixmap.height() as u16);
-        let (x, y) = x11::place(self.anchor, (w, h), &self.monitor, GAP);
+        let (cx, cy, _, _) = self.window.rect();
+        let (x, y) = self.motion.target(popup.pinned, self.anchor, (cx, cy), (w, h), &self.monitor, GAP);
         self.window.show(self.conn.as_ref(), x, y, w, h)?;
         self.window.present(self.conn.as_ref(), &to_bgra(&frame.pixmap), w, h)?;
         self.frame = Some(frame);
+        self.set_raw_motion(true);
+        Ok(())
+    }
+
+    fn set_raw_motion(&mut self, on: bool) {
+        if self.raw_motion == on {
+            return;
+        }
+        match x11::set_raw_motion(self.conn.as_ref(), self.root, on) {
+            Ok(()) => self.raw_motion = on,
+            Err(e) => eprintln!("pock: warning: cannot follow the pointer: {e}"),
+        }
+    }
+
+    fn track(&mut self) -> Result<(), DaemonError> {
+        if !self.window.is_visible() {
+            return Ok(());
+        }
+        let pointer = x11::pointer(self.conn.as_ref(), self.root)?;
+        self.track_to(pointer)
+    }
+
+    fn track_to(&mut self, pointer: (i16, i16)) -> Result<(), DaemonError> {
+        let Some(pinned) = self.controller.popup().map(|p| p.pinned) else { return Ok(()) };
+        self.anchor = pointer;
+        if self.motion.dragging() {
+            self.motion.drag(self.anchor);
+        }
+        if !pinned || self.motion.dragging() {
+            let monitor = x11::monitor_at(&self.monitors, self.anchor);
+            if monitor != self.monitor {
+                self.monitor = monitor;
+                return self.redraw();
+            }
+        }
+        let (x, y, w, h) = self.window.rect();
+        let (nx, ny) = self.motion.target(pinned, self.anchor, (x, y), (w, h), &self.monitor, GAP);
+        self.window.move_to(self.conn.as_ref(), nx, ny)?;
         Ok(())
     }
 
@@ -424,14 +480,27 @@ impl Daemon {
                 1 => {
                     if let Some(action) = self.frame.as_ref().and_then(|f| hit(f, b.event_x as f32, b.event_y as f32)) {
                         self.act(action);
+                    } else if let Some(pinned) = self.controller.popup().map(|p| p.pinned) {
+                        let (x, y, _, _) = self.window.rect();
+                        self.motion.press(pinned, (b.root_x, b.root_y), (x, y));
                     }
                 }
                 _ => {}
             },
+            Event::ButtonRelease(b) if b.event == self.window.id && b.detail == 1 => {
+                if self.motion.dragging() && self.window.is_visible() {
+                    self.track_to((b.root_x, b.root_y))?;
+                }
+                self.motion.release();
+            }
+            Event::XinputRawMotion(_) if self.window.is_visible() => self.pointer_moved = true,
             Event::XinputRawButtonPress(r) if self.window.is_visible() && (1..=3).contains(&r.detail) => {
-                let (px, py) = x11::pointer(self.conn.as_ref(), self.root)?;
-                let (x, y, w, h) = self.window.rect();
-                let inside = px >= x && py >= y && (px as i32) < x as i32 + w as i32 && (py as i32) < y as i32 + h as i32;
+                self.conn.get_input_focus()?.reply().map_err(X11Error::from)?;
+                while let Some(ev) = self.conn.poll_for_event()? {
+                    self.pending.push_back(ev);
+                }
+                let window = self.window.id;
+                let inside = self.pending.iter().any(|e| matches!(e, Event::ButtonPress(b) if b.event == window && u32::from(b.detail) == r.detail));
                 if !inside {
                     let effects = self.controller.dismiss();
                     self.run(effects);

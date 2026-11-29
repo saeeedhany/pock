@@ -474,3 +474,76 @@ fn busy_daemon_still_counts_as_running() {
     assert!(slow.join().unwrap().status.success());
     xdotool(&["key", "Escape"]);
 }
+
+fn pock_geometry() -> Option<(i16, i16)> {
+    let (conn, screen) = connect();
+    let root = conn.setup().roots[screen].root;
+    let tree = conn.query_tree(root).unwrap().reply().unwrap();
+    tree.children.iter().find_map(|w| {
+        let class = conn.get_property(false, *w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64).unwrap().reply().unwrap();
+        let attrs = conn.get_window_attributes(*w).unwrap().reply().unwrap();
+        if class.value.starts_with(b"pock\0") && attrs.map_state == MapState::VIEWABLE {
+            let g = conn.get_geometry(*w).unwrap().reply().unwrap();
+            Some((g.x, g.y))
+        } else {
+            None
+        }
+    })
+}
+
+#[test]
+#[ignore]
+fn popup_follows_pointer() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    assert_eq!(pock_geometry(), Some((312, 312)));
+    xdotool(&["mousemove", "500", "400"]);
+    assert!(wait_until(500, || pock_geometry() == Some((512, 412))), "{:?}", pock_geometry());
+}
+
+#[test]
+#[ignore]
+fn burst_of_moves_ends_at_last_position() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    let mut args: Vec<String> = Vec::new();
+    for i in 0..60 {
+        args.extend(["mousemove".to_string(), (300 + i * 5).to_string(), (300 + i * 3).to_string()]);
+    }
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    xdotool(&args);
+    assert!(wait_until(500, || pock_geometry() == Some((607, 489))), "{:?}", pock_geometry());
+}
+
+#[test]
+#[ignore]
+fn space_pins_and_drag_moves_it() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    xdotool(&["key", "space"]);
+    xdotool(&["mousemove", "600", "500"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(pock_geometry(), Some((312, 312)));
+    xdotool(&["mousemove", "330", "322", "mousedown", "1", "mousemove", "430", "422", "mousemove", "530", "522", "mouseup", "1"]);
+    assert!(wait_until(500, || pock_geometry() == Some((512, 512))), "{:?}", pock_geometry());
+    xdotool(&["key", "space"]);
+    xdotool(&["mousemove", "200", "200"]);
+    assert!(wait_until(500, || pock_geometry() == Some((212, 212))), "{:?}", pock_geometry());
+}
+
+#[test]
+#[ignore]
+fn reopened_popup_follows_again() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    xdotool(&["key", "space", "Escape"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+    xdotool(&["mousemove", "400", "400"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    xdotool(&["mousemove", "450", "420"]);
+    assert!(wait_until(500, || pock_geometry() == Some((462, 432))), "{:?}", pock_geometry());
+}

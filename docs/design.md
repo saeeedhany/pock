@@ -105,6 +105,8 @@ If `pock popup`, `pock ocr` or `pock archive` find no daemon, they start one and
 5. Layout: source language and detected language at the top, translation in a large readable size, then alternatives and dictionary info in a compact section below. Long text scrolls.
 6. Mouse clickable buttons for every action, plus keyboard shortcuts. Default keys (configurable): `y` copy translation, `Y` copy source, `s` swap and retranslate, `p` speak translation, `P` speak source, `t` open a fuzzy target language picker, `a` expand or collapse alternatives, `Enter` on an alternative copies it, `o` open the entry in the archive, `Escape` close.
 7. Copying writes to CLIPBOARD (and stays available after the popup closes, which the daemon handles since it stays running).
+8. The popup follows the pointer, `space` pins it, and a pinned popup can be dragged. See `docs/design-follow.md`.
+8. The popup follows the pointer, `space` pins it, and a pinned popup can be dragged. See `docs/design-follow.md`.
 
 ### Language logic
 

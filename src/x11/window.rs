@@ -59,7 +59,7 @@ impl PopupWindow {
             .override_redirect(1)
             .background_pixel(0)
             .border_pixel(0)
-            .event_mask(EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS);
+            .event_mask(EventMask::EXPOSURE | EventMask::KEY_PRESS | EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE);
         let (depth, visual) = match argb_visual {
             Some(v) => {
                 let cmap = conn.generate_id()?;
@@ -93,6 +93,16 @@ impl PopupWindow {
         }
         conn.flush()?;
         (self.x, self.y, self.w, self.h, self.visible) = (x, y, w, h, true);
+        Ok(())
+    }
+
+    pub fn move_to(&mut self, conn: &impl Connection, x: i16, y: i16) -> Result<(), X11Error> {
+        if (x, y) == (self.x, self.y) {
+            return Ok(());
+        }
+        conn.configure_window(self.id, &ConfigureWindowAux::new().x(x as i32).y(y as i32))?;
+        conn.flush()?;
+        (self.x, self.y) = (x, y);
         Ok(())
     }
 
@@ -150,10 +160,12 @@ pub fn ungrab_keyboard(conn: &impl Connection) -> Result<(), X11Error> {
 
 pub fn select_raw_buttons(conn: &impl Connection, root: Window) -> Result<(), X11Error> {
     conn.xinput_xi_query_version(2, 2)?.reply()?;
-    conn.xinput_xi_select_events(
-        root,
-        &[xinput::EventMask { deviceid: xinput::Device::ALL_MASTER.into(), mask: vec![XIEventMask::RAW_BUTTON_PRESS] }],
-    )?;
+    set_raw_motion(conn, root, false)
+}
+
+pub fn set_raw_motion(conn: &impl Connection, root: Window, on: bool) -> Result<(), X11Error> {
+    let mask = if on { XIEventMask::RAW_BUTTON_PRESS | XIEventMask::RAW_MOTION } else { XIEventMask::RAW_BUTTON_PRESS };
+    conn.xinput_xi_select_events(root, &[xinput::EventMask { deviceid: xinput::Device::ALL_MASTER.into(), mask: vec![mask] }])?;
     conn.flush()?;
     Ok(())
 }
