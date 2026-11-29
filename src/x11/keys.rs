@@ -37,6 +37,7 @@ const FOREIGN_MODS: u16 = MOD_CONTROL | MOD_ALT | MOD_SUPER;
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeyIntent {
     Popup,
+    Ocr,
     Foreign,
     Plain,
 }
@@ -62,13 +63,14 @@ fn lower(sym: u32) -> u32 {
     if (0x41..=0x5a).contains(&sym) { sym + 0x20 } else { sym }
 }
 
-pub fn classify(keysym: u32, mods: u16, popup: Option<(u32, u16)>) -> KeyIntent {
+pub fn classify(keysym: u32, mods: u16, popup: Option<(u32, u16)>, ocr: Option<(u32, u16)>) -> KeyIntent {
     let relevant = mods & CHORD_MODS;
-    if let Some((key, mask)) = popup
-        && lower(keysym) == key
-        && relevant == mask
-    {
+    let hit = |chord: Option<(u32, u16)>| chord.is_some_and(|(key, mask)| lower(keysym) == key && relevant == mask);
+    if hit(popup) {
         return KeyIntent::Popup;
+    }
+    if hit(ocr) {
+        return KeyIntent::Ocr;
     }
     if relevant & FOREIGN_MODS != 0 { KeyIntent::Foreign } else { KeyIntent::Plain }
 }
@@ -95,7 +97,15 @@ pub fn keysym_char(keysym: u32) -> Option<char> {
     match keysym {
         0x20..=0x7e | 0xa0..=0xff => char::from_u32(keysym),
         0x0100_0100..=0x0110_ffff => char::from_u32(keysym - 0x0100_0000),
+        0x5ac | 0x5bb | 0x5bf | 0x5c1..=0x5da | 0x5e0..=0x5f2 => char::from_u32(keysym + 0x60),
         _ => None,
+    }
+}
+
+pub fn event_group(state: u16) -> u8 {
+    match (state >> 13) & 3 {
+        1 => 1,
+        _ => 0,
     }
 }
 
@@ -117,13 +127,15 @@ impl Keymap {
         Ok(Keymap::from_table(min, r.keysyms_per_keycode, r.keysyms))
     }
 
-    pub fn keysym(&self, keycode: u8, shift: bool) -> u32 {
+    pub fn keysym(&self, keycode: u8, shift: bool, group: u8) -> u32 {
         if keycode < self.min {
             return 0;
         }
-        let idx = (keycode - self.min) as usize * self.per as usize;
-        let Some(&col0) = self.syms.get(idx) else { return 0 };
-        let col1 = if self.per > 1 { self.syms.get(idx + 1).copied().unwrap_or(0) } else { 0 };
+        let base = (keycode - self.min) as usize * self.per as usize;
+        let col = |i: usize| if i < self.per as usize { self.syms.get(base + i).copied().unwrap_or(0) } else { 0 };
+        let first = if group == 1 && col(2) != 0 { 2 } else { 0 };
+        let col0 = col(first);
+        let col1 = col(first + 1);
         if !shift {
             return col0;
         }
@@ -138,6 +150,7 @@ impl Keymap {
 pub struct Bindings {
     map: HashMap<u32, Action>,
     popup: Option<(u32, u16)>,
+    ocr: Option<(u32, u16)>,
 }
 
 fn action_for(name: &str) -> Action {
@@ -151,6 +164,7 @@ fn action_for(name: &str) -> Action {
         "alternatives" => Action::ToggleAlternatives,
         "retry" => Action::Retry,
         "pin" => Action::TogglePin,
+        "edit" => Action::Edit,
         _ => Action::Close,
     }
 }
@@ -171,11 +185,19 @@ impl Bindings {
             map.entry(sym).or_insert(action);
         }
         let popup = parse_chord(&keys.popup).ok_or_else(|| format!("unknown key \"{}\" for keys.popup (use something like super+t)", keys.popup))?;
-        Ok(Bindings { map, popup: Some(popup) })
+        let ocr = parse_chord(&keys.ocr).ok_or_else(|| format!("unknown key \"{}\" for keys.ocr (use something like super+shift+t)", keys.ocr))?;
+        if ocr == popup {
+            return Err(format!("keys.ocr and keys.popup both use \"{}\"", keys.ocr));
+        }
+        Ok(Bindings { map, popup: Some(popup), ocr: Some(ocr) })
     }
 
     pub fn popup_chord(&self) -> Option<(u32, u16)> {
         self.popup
+    }
+
+    pub fn ocr_chord(&self) -> Option<(u32, u16)> {
+        self.ocr
     }
 
     pub fn action(&self, keysym: u32) -> Option<Action> {
@@ -249,11 +271,11 @@ mod tests {
     #[test]
     fn keymap_resolution() {
         let km = Keymap::from_table(8, 2, vec![0x61, 0x41, 0x31, 0x21, 0x62, 0]);
-        assert_eq!(km.keysym(8, false), 0x61);
-        assert_eq!(km.keysym(8, true), 0x41);
-        assert_eq!(km.keysym(9, true), 0x21);
-        assert_eq!(km.keysym(10, true), 0x42);
-        assert_eq!(km.keysym(99, false), 0);
+        assert_eq!(km.keysym(8, false, 0), 0x61);
+        assert_eq!(km.keysym(8, true, 0), 0x41);
+        assert_eq!(km.keysym(9, true, 0), 0x21);
+        assert_eq!(km.keysym(10, true, 0), 0x42);
+        assert_eq!(km.keysym(99, false, 0), 0);
     }
 
     #[test]
@@ -269,14 +291,63 @@ mod tests {
     #[test]
     fn key_intents() {
         let chord = Some((0x74, MOD_SUPER));
-        assert_eq!(classify(0x74, MOD_SUPER, chord), KeyIntent::Popup);
-        assert_eq!(classify(0x74, MOD_SUPER | MOD_NUMLOCK, chord), KeyIntent::Popup);
-        assert_eq!(classify(0x78, MOD_SUPER, chord), KeyIntent::Foreign);
-        assert_eq!(classify(0x74, MOD_ALT, chord), KeyIntent::Foreign);
-        assert_eq!(classify(0x63, MOD_CONTROL, chord), KeyIntent::Foreign);
-        assert_eq!(classify(0x74, 0, chord), KeyIntent::Plain);
-        assert_eq!(classify(0x59, MOD_SHIFT, chord), KeyIntent::Plain);
-        assert_eq!(classify(0x74, MOD_SUPER, None), KeyIntent::Foreign);
+        assert_eq!(classify(0x74, MOD_SUPER, chord, None), KeyIntent::Popup);
+        assert_eq!(classify(0x74, MOD_SUPER | MOD_NUMLOCK, chord, None), KeyIntent::Popup);
+        assert_eq!(classify(0x78, MOD_SUPER, chord, None), KeyIntent::Foreign);
+        assert_eq!(classify(0x74, MOD_ALT, chord, None), KeyIntent::Foreign);
+        assert_eq!(classify(0x63, MOD_CONTROL, chord, None), KeyIntent::Foreign);
+        assert_eq!(classify(0x74, 0, chord, None), KeyIntent::Plain);
+        assert_eq!(classify(0x59, MOD_SHIFT, chord, None), KeyIntent::Plain);
+        assert_eq!(classify(0x74, MOD_SUPER, None, None), KeyIntent::Foreign);
+    }
+
+    #[test]
+    fn ocr_chord_classifies() {
+        let popup = Some((0x74, MOD_SUPER));
+        let ocr = Some((0x74, MOD_SUPER | MOD_SHIFT));
+        assert_eq!(classify(0x74, MOD_SUPER | MOD_SHIFT, popup, ocr), KeyIntent::Ocr);
+        assert_eq!(classify(0x54, MOD_SUPER | MOD_SHIFT, popup, ocr), KeyIntent::Ocr);
+        assert_eq!(classify(0x74, MOD_SUPER, popup, ocr), KeyIntent::Popup);
+        assert_eq!(classify(0x74, MOD_SUPER | MOD_SHIFT, popup, None), KeyIntent::Foreign);
+    }
+
+    #[test]
+    fn ocr_chord_from_config() {
+        let b = Bindings::from_config(&config::defaults(None).keys).unwrap();
+        assert_eq!(b.ocr_chord(), Some((0x74, MOD_SUPER | MOD_SHIFT)));
+        let mut k = config::defaults(None).keys;
+        k.ocr = "hyper+t".into();
+        assert!(Bindings::from_config(&k).unwrap_err().contains("keys.ocr"));
+        k.ocr = "super+t".into();
+        let e = Bindings::from_config(&k).unwrap_err();
+        assert!(e.contains("keys.ocr") && e.contains("keys.popup"), "{e}");
+    }
+
+    #[test]
+    fn edit_key_binds() {
+        let b = Bindings::from_config(&config::defaults(None).keys).unwrap();
+        assert_eq!(b.action(0x65), Some(Action::Edit));
+    }
+
+    #[test]
+    fn arabic_group_keysyms() {
+        let km = Keymap::from_table(10, 4, vec![0x68, 0x48, 0x5c7, 0x5e5]);
+        assert_eq!(km.keysym(10, false, 0), 0x68);
+        assert_eq!(km.keysym(10, true, 0), 0x48);
+        assert_eq!(km.keysym(10, false, 1), 0x5c7);
+        assert_eq!(km.keysym(10, true, 1), 0x5e5);
+        let single = Keymap::from_table(10, 2, vec![0x61, 0x41]);
+        assert_eq!(single.keysym(10, false, 1), 0x61);
+        let empty_group = Keymap::from_table(10, 4, vec![0x31, 0x21, 0, 0]);
+        assert_eq!(empty_group.keysym(10, true, 1), 0x21);
+        assert_eq!(keysym_char(0x5c7), Some('ا'));
+        assert_eq!(keysym_char(0x5bf), Some('؟'));
+        assert_eq!(keysym_char(0x5ac), Some('،'));
+        assert_eq!(keysym_char(0x5f2), Some('ْ'));
+        assert_eq!(keysym_char(0x5db), None);
+        assert_eq!(event_group(1 << 13), 1);
+        assert_eq!(event_group(MOD_SHIFT), 0);
+        assert_eq!(event_group(3 << 13), 0);
     }
 
     #[test]

@@ -19,6 +19,7 @@ pub enum Action {
     ScrollUp,
     ScrollDown,
     TogglePin,
+    Edit,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -223,6 +224,7 @@ impl Controller {
                 self.popup = None;
                 vec![Effect::Close]
             }
+            Action::Edit => Vec::new(),
             Action::TogglePin => {
                 p.pinned = !p.pinned;
                 vec![Effect::Redraw]

@@ -15,6 +15,13 @@ pub struct Config {
     pub theme: ThemeConfig,
     pub speech: SpeechConfig,
     pub keys: KeysConfig,
+    pub ocr: OcrConfig,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct OcrConfig {
+    pub languages: Vec<String>,
+    pub scale: u32,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -68,6 +75,8 @@ pub struct KeysConfig {
     pub close: String,
     pub popup: String,
     pub pin: String,
+    pub ocr: String,
+    pub edit: String,
 }
 
 impl Default for KeysConfig {
@@ -84,12 +93,14 @@ impl Default for KeysConfig {
             close: "Escape".into(),
             popup: "super+t".into(),
             pin: "space".into(),
+            ocr: "super+shift+t".into(),
+            edit: "e".into(),
         }
     }
 }
 
 impl KeysConfig {
-    pub fn entries(&self) -> [(&'static str, &str); 10] {
+    pub fn entries(&self) -> [(&'static str, &str); 11] {
         [
             ("copy", &self.copy),
             ("copy_source", &self.copy_source),
@@ -101,6 +112,7 @@ impl KeysConfig {
             ("retry", &self.retry),
             ("close", &self.close),
             ("pin", &self.pin),
+            ("edit", &self.edit),
         ]
     }
 }
@@ -143,6 +155,14 @@ struct RawConfig {
     theme: Option<RawTheme>,
     speech: Option<RawSpeech>,
     keys: Option<KeysConfig>,
+    ocr: Option<RawOcr>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawOcr {
+    languages: Option<Vec<String>>,
+    scale: Option<u32>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -219,6 +239,7 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
         theme: ThemeConfig { pywal: true },
         speech: SpeechConfig { provider: SpeechProvider::Google },
         keys: KeysConfig::default(),
+        ocr: OcrConfig { languages: vec!["eng".into(), "ara".into()], scale: 2 },
     }
 }
 
@@ -273,6 +294,22 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
                 return Err(ConfigError::Invalid(format!("engines.google_url must start with http:// or https:// (got \"{url}\")")));
             }
             config.engines.google_url = Some(url);
+        }
+    }
+
+    if let Some(o) = raw.ocr {
+        if let Some(langs) = o.languages {
+            let langs: Vec<String> = langs.into_iter().map(|l| l.trim().to_string()).filter(|l| !l.is_empty()).collect();
+            if langs.is_empty() {
+                return Err(invalid("ocr.languages must list at least one language"));
+            }
+            config.ocr.languages = langs;
+        }
+        if let Some(scale) = o.scale {
+            if !(1..=4).contains(&scale) {
+                return Err(invalid("ocr.scale must be between 1 and 4"));
+            }
+            config.ocr.scale = scale;
         }
     }
 
@@ -389,6 +426,22 @@ mod tests {
         assert_eq!(defaults(None).keys.pin, "space");
         let c = parse("[keys]\npin = \"p\"\n", None).unwrap();
         assert_eq!(c.keys.pin, "p");
+    }
+
+    #[test]
+    fn ocr_config_defaults_and_parse() {
+        let d = defaults(None);
+        assert_eq!(d.ocr, OcrConfig { languages: vec!["eng".into(), "ara".into()], scale: 2 });
+        assert_eq!(d.keys.ocr, "super+shift+t");
+        assert_eq!(d.keys.edit, "e");
+        let c = parse("[ocr]\nlanguages = [\"eng\"]\nscale = 3\n", None).unwrap();
+        assert_eq!(c.ocr, OcrConfig { languages: vec!["eng".into()], scale: 3 });
+        assert!(parse("[ocr]\nscale = 0\n", None).unwrap_err().to_string().contains("ocr.scale"));
+        assert!(parse("[ocr]\nscale = 5\n", None).is_err());
+        assert!(parse("[ocr]\nlanguages = []\n", None).unwrap_err().to_string().contains("ocr.languages"));
+        assert!(parse("[ocr]\nfoo = 1\n", None).is_err());
+        let k = parse("[keys]\nocr = \"super+shift+a\"\nedit = \"E\"\n", None).unwrap().keys;
+        assert_eq!((k.ocr.as_str(), k.edit.as_str()), ("super+shift+a", "E"));
     }
 
     #[test]

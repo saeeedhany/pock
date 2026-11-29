@@ -442,15 +442,15 @@ impl Daemon {
             Event::KeyPress(k) if self.window.is_visible() => {
                 let mods = u16::from(k.state);
                 let shift = mods & (x11::MOD_SHIFT | x11::MOD_LOCK) != 0;
-                let sym = self.keymap.keysym(k.detail, shift);
-                match x11::classify(sym, mods, self.settings.bindings.popup_chord()) {
+                let sym = self.keymap.keysym(k.detail, shift, 0);
+                match x11::classify(sym, mods, self.settings.bindings.popup_chord(), self.settings.bindings.ocr_chord()) {
                     KeyIntent::Popup => {
                         if let Err(e) = self.open(None) {
                             eprintln!("pock: {e}");
                         }
                         return Ok(());
                     }
-                    KeyIntent::Foreign => {
+                    KeyIntent::Foreign | KeyIntent::Ocr => {
                         let effects = self.controller.dismiss();
                         self.run(effects);
                         return Ok(());
