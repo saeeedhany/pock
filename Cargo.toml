@@ -28,6 +28,7 @@ unicode-normalization = "0.1"
 rodio = { version = "0.23", default-features = false, features = ["playback", "mp3"] }
 tiny-skia = "0.12"
 cosmic-text = "0.19"
+x11rb = { version = "0.14", features = ["randr", "xinput"] }
 
 [dev-dependencies]
 assert_cmd = "2"

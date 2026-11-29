@@ -1,0 +1,27 @@
+pub mod atoms;
+pub mod clipboard;
+pub mod display;
+pub mod keys;
+pub mod selection;
+pub mod window;
+
+pub use atoms::Atoms;
+pub use clipboard::Clipboard;
+pub use display::{Monitor, compositor_running, monitor_at, monitors, place, pointer, resource_text};
+pub use keys::{Bindings, Keymap, key_name_to_keysym, keysym_char};
+pub use selection::{Which, read_selection, read_text};
+pub use window::{PopupWindow, create_control_window, grab_keyboard, select_raw_buttons, ungrab_keyboard};
+
+#[derive(Debug, thiserror::Error)]
+pub enum X11Error {
+    #[error("cannot open display: {0}")]
+    Connect(#[from] x11rb::errors::ConnectError),
+    #[error("X connection: {0}")]
+    Connection(#[from] x11rb::errors::ConnectionError),
+    #[error("X request failed: {0}")]
+    Reply(#[from] x11rb::errors::ReplyError),
+    #[error("X request failed: {0}")]
+    ReplyOrId(#[from] x11rb::errors::ReplyOrIdError),
+    #[error("{0}")]
+    Other(String),
+}
