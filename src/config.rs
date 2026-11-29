@@ -10,6 +10,94 @@ pub struct Config {
     pub languages: Languages,
     pub engines: Engines,
     pub history: HistoryConfig,
+    pub popup: PopupConfig,
+    pub colors: ColorConfig,
+    pub theme: ThemeConfig,
+    pub speech: SpeechConfig,
+    pub keys: KeysConfig,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PopupConfig {
+    pub font: String,
+    pub font_size: f32,
+    pub width: u32,
+    pub max_height_ratio: f32,
+    pub corner_radius: f32,
+    pub border_width: f32,
+    pub padding: f32,
+}
+
+#[derive(Debug, Clone, PartialEq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ColorConfig {
+    pub background: Option<String>,
+    pub foreground: Option<String>,
+    pub dim: Option<String>,
+    pub accent: Option<String>,
+    pub border: Option<String>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ThemeConfig {
+    pub pywal: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SpeechProvider {
+    Google,
+    Espeak,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SpeechConfig {
+    pub provider: SpeechProvider,
+}
+
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields, default)]
+pub struct KeysConfig {
+    pub copy: String,
+    pub copy_source: String,
+    pub swap: String,
+    pub speak: String,
+    pub speak_source: String,
+    pub target: String,
+    pub alternatives: String,
+    pub retry: String,
+    pub close: String,
+}
+
+impl Default for KeysConfig {
+    fn default() -> KeysConfig {
+        KeysConfig {
+            copy: "y".into(),
+            copy_source: "Y".into(),
+            swap: "s".into(),
+            speak: "p".into(),
+            speak_source: "P".into(),
+            target: "t".into(),
+            alternatives: "a".into(),
+            retry: "r".into(),
+            close: "Escape".into(),
+        }
+    }
+}
+
+impl KeysConfig {
+    pub fn entries(&self) -> [(&'static str, &str); 9] {
+        [
+            ("copy", &self.copy),
+            ("copy_source", &self.copy_source),
+            ("swap", &self.swap),
+            ("speak", &self.speak),
+            ("speak_source", &self.speak_source),
+            ("target", &self.target),
+            ("alternatives", &self.alternatives),
+            ("retry", &self.retry),
+            ("close", &self.close),
+        ]
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -44,6 +132,35 @@ struct RawConfig {
     languages: Option<RawLanguages>,
     engines: Option<RawEngines>,
     history: Option<RawHistory>,
+    popup: Option<RawPopup>,
+    colors: Option<ColorConfig>,
+    theme: Option<RawTheme>,
+    speech: Option<RawSpeech>,
+    keys: Option<KeysConfig>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawPopup {
+    font: Option<String>,
+    font_size: Option<f32>,
+    width: Option<u32>,
+    max_height_ratio: Option<f32>,
+    corner_radius: Option<f32>,
+    border_width: Option<f32>,
+    padding: Option<f32>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawTheme {
+    pywal: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSpeech {
+    provider: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -81,6 +198,19 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
             mymemory_email: None,
         },
         history: HistoryConfig { enabled: true },
+        popup: PopupConfig {
+            font: "Noto Sans".into(),
+            font_size: 15.0,
+            width: 460,
+            max_height_ratio: 0.7,
+            corner_radius: 10.0,
+            border_width: 1.0,
+            padding: 14.0,
+        },
+        colors: ColorConfig::default(),
+        theme: ThemeConfig { pywal: true },
+        speech: SpeechConfig { provider: SpeechProvider::Google },
+        keys: KeysConfig::default(),
     }
 }
 
@@ -137,7 +267,76 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
     {
         config.history.enabled = enabled;
     }
+
+    if let Some(p) = raw.popup {
+        let popup = &mut config.popup;
+        if let Some(font) = p.font {
+            if font.trim().is_empty() {
+                return Err(invalid("popup.font must not be empty"));
+            }
+            popup.font = font;
+        }
+        popup.font_size = in_range(p.font_size, popup.font_size, 6.0, 72.0, "popup.font_size")?;
+        if let Some(w) = p.width {
+            if !(200..=1600).contains(&w) {
+                return Err(invalid("popup.width must be between 200 and 1600"));
+            }
+            popup.width = w;
+        }
+        popup.max_height_ratio = in_range(p.max_height_ratio, popup.max_height_ratio, 0.2, 1.0, "popup.max_height_ratio")?;
+        popup.corner_radius = in_range(p.corner_radius, popup.corner_radius, 0.0, 40.0, "popup.corner_radius")?;
+        popup.border_width = in_range(p.border_width, popup.border_width, 0.0, 8.0, "popup.border_width")?;
+        popup.padding = in_range(p.padding, popup.padding, 0.0, 64.0, "popup.padding")?;
+    }
+
+    if let Some(c) = raw.colors {
+        for (name, value) in [("background", &c.background), ("foreground", &c.foreground), ("dim", &c.dim), ("accent", &c.accent), ("border", &c.border)] {
+            if let Some(v) = value
+                && crate::theme::parse_color(v).is_none()
+            {
+                return Err(ConfigError::Invalid(format!("invalid colour \"{v}\" in colors.{name} (use #rrggbb)")));
+            }
+        }
+        config.colors = c;
+    }
+
+    if let Some(t) = raw.theme
+        && let Some(pywal) = t.pywal
+    {
+        config.theme.pywal = pywal;
+    }
+
+    if let Some(sp) = raw.speech
+        && let Some(p) = sp.provider
+    {
+        config.speech.provider = match p.as_str() {
+            "google" => SpeechProvider::Google,
+            "espeak" => SpeechProvider::Espeak,
+            other => return Err(ConfigError::Invalid(format!("unknown speech provider \"{other}\" (available: google, espeak)"))),
+        };
+    }
+
+    if let Some(k) = raw.keys {
+        for (name, value) in k.entries() {
+            if value.trim().is_empty() {
+                return Err(ConfigError::Invalid(format!("keys.{name} must not be empty")));
+            }
+        }
+        config.keys = k;
+    }
     Ok(config)
+}
+
+fn invalid(message: &str) -> ConfigError {
+    ConfigError::Invalid(message.to_string())
+}
+
+fn in_range(value: Option<f32>, current: f32, min: f32, max: f32, key: &str) -> Result<f32, ConfigError> {
+    match value {
+        None => Ok(current),
+        Some(v) if v.is_finite() && (min..=max).contains(&v) => Ok(v),
+        Some(_) => Err(ConfigError::Invalid(format!("{key} must be between {min} and {max}"))),
+    }
 }
 
 pub fn load(path: &Path, env_lang: Option<&str>) -> Result<Config, ConfigError> {
@@ -228,4 +427,39 @@ mod tests {
         std::fs::write(&p, "[languages]\nprimary = \"xx\"\n").unwrap();
         assert!(load(&p, None).unwrap_err().to_string().contains("config.toml"));
     }
+
+    #[test]
+    fn popup_defaults() {
+        let c = defaults(None);
+        assert_eq!(c.popup.font, "Noto Sans");
+        assert_eq!(c.popup.width, 460);
+        assert_eq!(c.keys.copy, "y");
+        assert_eq!(c.keys.close, "Escape");
+        assert_eq!(c.speech.provider, SpeechProvider::Google);
+        assert!(c.theme.pywal);
+    }
+
+    #[test]
+    fn popup_overrides() {
+        let c = parse("[popup]\nfont_size = 18\n[keys]\ncopy = \"c\"\n[speech]\nprovider = \"espeak\"\n[colors]\naccent = \"#ff0000\"\n", None).unwrap();
+        assert_eq!(c.popup.font_size, 18.0);
+        assert_eq!(c.keys.copy, "c");
+        assert_eq!(c.speech.provider, SpeechProvider::Espeak);
+        assert_eq!(c.colors.accent.as_deref(), Some("#ff0000"));
+    }
+
+    #[test]
+    fn popup_rejects() {
+        for bad in [
+            "[popup]\nfont_size = 2\n",
+            "[popup]\nwidth = 50\n",
+            "[colors]\naccent = \"blue\"\n",
+            "[keys]\ncopy = \"\"\n",
+            "[speech]\nprovider = \"say\"\n",
+            "[popup]\nmax_height_ratio = 1.5\n",
+        ] {
+            assert!(parse(bad, None).is_err(), "{bad}");
+        }
+    }
+
 }

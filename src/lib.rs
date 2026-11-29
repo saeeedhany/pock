@@ -7,3 +7,4 @@ pub mod lang;
 pub mod model;
 pub mod output;
 pub mod route;
+pub mod theme;
