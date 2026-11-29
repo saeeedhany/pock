@@ -64,5 +64,12 @@ TMPDIR="$longtmp" bash "$REC/record.sh" longtmp >/dev/null 2>&1 || fail "record.
 grep -q inside "$REC/sock.out" 2>/dev/null || fail "demo daemon socket is outside the demo folder when TMPDIR is a long path"
 rm -rf "$(dirname "$longtmp")" "$REC/scenes/longtmp.sh" "$REC/sock.out"
 
+ffmpeg -loglevel error -y -f lavfi -i color=c=black:s=320x240:d=3 -c:v libvpx-vp9 "$SITE/media/seam.webm"
+ffmpeg -loglevel error -y -f lavfi -i color=c=black:s=320x240:d=3 -vf "drawbox=x=100:y=100:w=24:h=24:color=white:t=fill:enable='gte(t,2.5)'" -c:v libx264 -pix_fmt yuv420p "$SITE/media/seam.mp4"
+ffmpeg -loglevel error -y -f lavfi -i color=c=black:s=320x240:d=1 -frames:v 1 "$SITE/media/seam.webp"
+out=$(bash "$SITE/check.sh" 2>&1)
+grep -q "seam.mp4" <<<"$out" || fail "check.sh misses a small jump at the end of an mp4: $out"
+rm -f "$SITE"/media/seam.*
+
 rm -f "$REC/scenes/broken.sh" "$SITE"/media/smoke.* "$SITE"/media/broken.*
 [[ $fails -eq 0 ]] && echo "harness: ok" || { echo "harness: $fails failed"; exit 1; }

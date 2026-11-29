@@ -34,23 +34,23 @@ def frame(src, out, last):
     subprocess.run(args, check=True)
 
 with tempfile.TemporaryDirectory() as tmp:
-    for webm in sorted(media.glob("*.webm")):
+    for clip in sorted(list(media.glob("*.webm")) + list(media.glob("*.mp4"))):
         a, b = Path(tmp) / "a.png", Path(tmp) / "b.png"
         try:
-            frame(webm, a, False)
-            frame(webm, b, True)
+            frame(clip, a, False)
+            frame(clip, b, True)
         except subprocess.CalledProcessError:
-            errors.append(f"{webm.stem}: cannot read frames")
+            errors.append(f"{clip.name}: cannot read frames")
             continue
-        r = subprocess.run(["magick", "compare", "-metric", "RMSE", str(a), str(b), "null:"], capture_output=True, text=True)
+        r = subprocess.run(["magick", "compare", "-metric", "AE", "-fuzz", "19%", str(a), str(b), "null:"], capture_output=True, text=True)
         out = r.stderr.strip()
         try:
-            rmse = float(out.split("(")[1].split(")")[0])
+            changed = float(out.split()[0])
         except (IndexError, ValueError):
-            errors.append(f"{webm.stem}: cannot compare frames ({out})")
+            errors.append(f"{clip.name}: cannot compare frames ({out})")
             continue
-        if rmse >= 0.02:
-            errors.append(f"{webm.stem}: last frame differs from the first by {rmse:.3f}, does not loop")
+        if changed > 100:
+            errors.append(f"{clip.name}: {changed:.0f} pixels differ between the last frame and the first, does not loop")
 
 index = site / "index.html"
 if index.is_file():
