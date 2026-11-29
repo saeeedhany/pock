@@ -16,6 +16,14 @@ pub struct Config {
     pub speech: SpeechConfig,
     pub keys: KeysConfig,
     pub ocr: OcrConfig,
+    pub anki: AnkiConfig,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct AnkiConfig {
+    pub enabled: bool,
+    pub url: String,
+    pub deck: String,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -160,6 +168,15 @@ struct RawConfig {
     speech: Option<RawSpeech>,
     keys: Option<KeysConfig>,
     ocr: Option<RawOcr>,
+    anki: Option<RawAnki>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawAnki {
+    enabled: Option<bool>,
+    url: Option<String>,
+    deck: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -245,6 +262,7 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
         speech: SpeechConfig { provider: SpeechProvider::Google, google_url: None },
         keys: KeysConfig::default(),
         ocr: OcrConfig { languages: vec!["eng".into(), "ara".into()], scale: 2 },
+        anki: AnkiConfig { enabled: false, url: "http://127.0.0.1:8765".into(), deck: "pock".into() },
     }
 }
 
@@ -299,6 +317,24 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
                 return Err(ConfigError::Invalid(format!("engines.google_url must start with http:// or https:// (got \"{url}\")")));
             }
             config.engines.google_url = Some(url);
+        }
+    }
+
+    if let Some(a) = raw.anki {
+        if let Some(enabled) = a.enabled {
+            config.anki.enabled = enabled;
+        }
+        if let Some(url) = a.url {
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err(ConfigError::Invalid(format!("anki.url must start with http:// or https:// (got \"{url}\")")));
+            }
+            config.anki.url = url;
+        }
+        if let Some(deck) = a.deck {
+            if deck.trim().is_empty() {
+                return Err(invalid("anki.deck must not be empty"));
+            }
+            config.anki.deck = deck;
         }
     }
 
@@ -430,6 +466,16 @@ pub fn cooldown_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn anki_defaults_and_parse() {
+        let d = defaults(None).anki;
+        assert_eq!(d, AnkiConfig { enabled: false, url: "http://127.0.0.1:8765".into(), deck: "pock".into() });
+        let c = parse("[anki]\nenabled = true\ndeck = \"Words\"\n", None).unwrap().anki;
+        assert!(c.enabled);
+        assert_eq!(c.deck, "Words");
+        assert!(parse("[anki]\nurl = \"localhost:8765\"\n", None).is_err());
+    }
 
     #[test]
     fn speech_url_is_optional() {

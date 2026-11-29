@@ -29,6 +29,7 @@ rodio = { version = "0.23", default-features = false, features = ["playback", "m
 tiny-skia = "0.12"
 cosmic-text = "0.19"
 x11rb = { version = "0.14", features = ["randr", "xinput", "xkb"] }
+base64 = "0.22"
 
 [dev-dependencies]
 x11rb = { version = "0.14", features = ["randr", "xinput", "xkb", "xtest"] }
