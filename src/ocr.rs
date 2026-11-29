@@ -1,5 +1,6 @@
-use std::io::Write;
+use std::io::{Read, Write};
 use std::process::{Command, Stdio};
+use std::time::{Duration, Instant};
 
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 
@@ -9,6 +10,9 @@ pub const LINE_PSM: u8 = 11;
 pub const BLOCK_PSM: u8 = 6;
 
 const LINE_HEIGHT: u32 = 48;
+const MIN_WORD_CONF: f32 = 40.0;
+const MAX_SCALED_PIXELS: u64 = 4_000_000;
+const TESSERACT_TIMEOUT: Duration = Duration::from_secs(15);
 const BAND_MAX_WIDTH: u32 = 1600;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -50,7 +54,8 @@ pub fn parse_tsv(tsv: &str) -> Vec<Word> {
             }
             let text: String = f[11].chars().filter(|c| !is_direction_mark(*c)).collect();
             let text = text.trim();
-            if text.is_empty() {
+            let conf: f32 = f[10].trim().parse().ok()?;
+            if conf < MIN_WORD_CONF || !text.chars().any(char::is_alphanumeric) {
                 return None;
             }
             let n = |i: usize| f[i].trim().parse::<i32>().ok();
@@ -63,7 +68,7 @@ pub fn parse_tsv(tsv: &str) -> Vec<Word> {
                 block: n(2)? as u32,
                 par: n(3)? as u32,
                 line: n(4)? as u32,
-                conf: f[10].trim().parse().ok()?,
+                conf,
             })
         })
         .collect()
@@ -313,37 +318,74 @@ pub fn merge_readings(readings: Vec<Vec<Word>>) -> Vec<Word> {
     kept.into_iter().flat_map(|k| k.words).collect()
 }
 
-fn recognise_one(png: &[u8], lang: &str, psm: u8) -> Result<Vec<Word>, OcrError> {
-    let mut child = Command::new("tesseract")
-        .args(["stdin", "stdout", "-l", lang, "--psm", &psm.to_string(), "tsv"])
+pub fn effective_scale(size: (u32, u32), scale: u32) -> u32 {
+    let area = size.0 as u64 * size.1 as u64;
+    let mut s = scale.max(1);
+    while s > 1 && area * (s as u64).pow(2) > MAX_SCALED_PIXELS {
+        s -= 1;
+    }
+    s
+}
+
+fn run_tool(program: &str, args: &[&str], input: &[u8], timeout: Duration) -> Result<String, OcrError> {
+    let mut child = Command::new(program)
+        .args(args)
         .env("OMP_THREAD_LIMIT", "1")
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
         .map_err(spawn_error)?;
-    if let Some(mut stdin) = child.stdin.take() {
-        stdin.write_all(png).map_err(|e| OcrError::Failed(e.to_string()))?;
-    }
-    let out = child.wait_with_output().map_err(|e| OcrError::Failed(e.to_string()))?;
-    let stderr = String::from_utf8_lossy(&out.stderr);
-    if stderr.contains("Failed loading language") {
+    let drain = |pipe: Option<Box<dyn Read + Send>>| {
+        std::thread::spawn(move || {
+            let mut out = Vec::new();
+            if let Some(mut p) = pipe {
+                let _ = p.read_to_end(&mut out);
+            }
+            out
+        })
+    };
+    let stdout = drain(child.stdout.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let stderr = drain(child.stderr.take().map(|p| Box::new(p) as Box<dyn Read + Send>));
+    let status = std::thread::scope(|scope| {
+        if let Some(mut stdin) = child.stdin.take() {
+            scope.spawn(move || {
+                let _ = stdin.write_all(input);
+            });
+        }
+        let deadline = Instant::now() + timeout;
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => return Ok(status),
+                Ok(None) if Instant::now() < deadline => std::thread::sleep(Duration::from_millis(5)),
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return Err(OcrError::Failed("tesseract took too long".to_string()));
+                }
+                Err(e) => return Err(OcrError::Failed(e.to_string())),
+            }
+        }
+    })?;
+    let out = stdout.join().unwrap_or_default();
+    let err = String::from_utf8_lossy(&stderr.join().unwrap_or_default()).into_owned();
+    if err.contains("Failed loading language") {
         return Err(OcrError::Missing);
     }
-    if !out.status.success() {
-        let msg = stderr.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("tesseract exited with an error");
+    if !status.success() {
+        let msg = err.lines().rev().find(|l| !l.trim().is_empty()).unwrap_or("tesseract exited with an error");
         return Err(OcrError::Failed(msg.trim().to_string()));
     }
-    Ok(parse_tsv(&String::from_utf8_lossy(&out.stdout)))
+    Ok(String::from_utf8_lossy(&out).into_owned())
 }
 
-pub fn recognise(png: &[u8], langs: &[String], psm: u8) -> Result<Vec<Word>, OcrError> {
-    let results: Vec<Result<Vec<Word>, OcrError>> = std::thread::scope(|s| {
-        let runs: Vec<_> = langs.iter().map(|l| s.spawn(move || recognise_one(png, l, psm))).collect();
-        runs.into_iter()
-            .map(|r| r.join().unwrap_or_else(|_| Err(OcrError::Failed("tesseract worker panicked".into()))))
-            .collect()
-    });
+fn recognise_one(png: &[u8], lang: &str, psm: u8) -> Result<Vec<Word>, OcrError> {
+    let psm = psm.to_string();
+    let tsv = run_tool("tesseract", &["stdin", "stdout", "-l", lang, "--psm", &psm, "tsv"], png, TESSERACT_TIMEOUT)?;
+    Ok(parse_tsv(&tsv))
+}
+
+pub fn combine(results: Vec<Result<Vec<Word>, OcrError>>) -> Result<Vec<Word>, OcrError> {
     let mut readings = Vec::new();
     let mut first_error = None;
     for r in results {
@@ -354,15 +396,63 @@ pub fn recognise(png: &[u8], langs: &[String], psm: u8) -> Result<Vec<Word>, Ocr
             }
         }
     }
-    if readings.is_empty() {
-        return Err(first_error.unwrap_or(OcrError::Missing));
+    let found = readings.iter().any(|r| !r.is_empty());
+    match first_error {
+        Some(e) if !found => Err(e),
+        _ if readings.is_empty() => Err(OcrError::Missing),
+        _ => Ok(merge_readings(readings)),
     }
-    Ok(merge_readings(readings))
+}
+
+pub fn recognise(png: &[u8], langs: &[String], psm: u8) -> Result<Vec<Word>, OcrError> {
+    let results: Vec<Result<Vec<Word>, OcrError>> = std::thread::scope(|s| {
+        let runs: Vec<_> = langs.iter().map(|l| s.spawn(move || recognise_one(png, l, psm))).collect();
+        runs.into_iter()
+            .map(|r| r.join().unwrap_or_else(|_| Err(OcrError::Failed("tesseract worker panicked".into()))))
+            .collect()
+    });
+    combine(results)
+}
+
+pub struct Screen<'a> {
+    pub data: &'a [u8],
+    pub stride: usize,
+    pub size: (u32, u32),
+}
+
+pub fn read_screen(
+    screen: &Screen,
+    region: Region,
+    click: Option<(i32, i32)>,
+    scale: u32,
+    mut recognise: impl FnMut(Region, u8) -> Result<Vec<Word>, String>,
+) -> Result<String, String> {
+    let panel = |at: (i32, i32)| panel_region(screen.data, screen.stride, screen.size, region, at);
+    let Some(at) = click else {
+        let text = block_text(&recognise(region, BLOCK_PSM)?);
+        let p = panel((region.x + region.w as i32 / 2, region.y + region.h as i32 / 2));
+        if !text.trim().is_empty() || p == region {
+            return Ok(text);
+        }
+        return Ok(block_text(&recognise(p, BLOCK_PSM)?));
+    };
+    let mut line = |r: Region| -> Result<String, String> {
+        let s = effective_scale((r.w, r.h), scale) as i32;
+        let words = recognise(r, LINE_PSM)?;
+        Ok(pick_line(&words, (at.0 - r.x.max(0)) * s, (at.1 - r.y.max(0)) * s))
+    };
+    let p = panel(at);
+    let text = line(p)?;
+    if !text.trim().is_empty() || p == region {
+        return Ok(text);
+    }
+    line(region)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::time::Duration;
 
     const FIXTURE: &str = include_str!("../tests/fixtures/tesseract_lines.tsv");
 
@@ -420,6 +510,109 @@ mod tests {
         let both = ["eng", "ara"];
         assert_eq!(read_rendered("صباح الخير يا أصدقاء", &both), "صباح الخير يا أصدقاء");
         assert_eq!(read_rendered("Good morning everyone", &both), "Good morning everyone");
+    }
+
+    #[test]
+    fn junk_words_are_dropped() {
+        let tsv = "h\n5\t1\t1\t1\t1\t1\t0\t0\t9\t9\t35\tH\n5\t1\t1\t1\t1\t2\t20\t0\t9\t9\t83\t=•\n5\t1\t1\t1\t1\t3\t40\t0\t9\t9\t0\t#«\n5\t1\t1\t1\t2\t1\t0\t20\t9\t9\t88\tSave\n5\t1\t1\t1\t2\t2\t20\t20\t9\t9\t90\t٣\n5\t1\t1\t1\t2\t3\t40\t20\t9\t9\t91\t10%\n";
+        let w: Vec<String> = parse_tsv(tsv).into_iter().map(|w| w.text).collect();
+        assert_eq!(w, ["Save", "٣", "10%"]);
+    }
+
+    #[test]
+    fn tesseract_that_never_reads_stdin_is_not_an_error() {
+        let big = vec![7u8; 4 << 20];
+        let out = run_tool("true", &[], &big, Duration::from_secs(5)).unwrap();
+        assert!(out.is_empty());
+    }
+
+    #[test]
+    fn tesseract_failure_reports_its_stderr() {
+        let e = run_tool("sh", &["-c", "cat >/dev/null; echo boom >&2; exit 3"], b"x", Duration::from_secs(5)).unwrap_err();
+        assert_eq!(e.to_string(), "OCR failed: boom");
+    }
+
+    #[test]
+    fn hung_tesseract_times_out() {
+        let start = std::time::Instant::now();
+        let e = run_tool("sleep", &["5"], b"", Duration::from_millis(200)).unwrap_err();
+        assert!(start.elapsed() < Duration::from_secs(2));
+        assert_eq!(e.to_string(), "OCR failed: tesseract took too long");
+    }
+
+    #[test]
+    fn crash_is_not_hidden_by_an_empty_reading() {
+        let crash = || Err(OcrError::Failed("boom".into()));
+        assert_eq!(combine(vec![Ok(vec![]), crash()]).unwrap_err().to_string(), "OCR failed: boom");
+        let word = Word { text: "hi".into(), left: 0, top: 0, width: 9, height: 9, block: 1, par: 1, line: 1, conf: 90.0 };
+        assert_eq!(combine(vec![Ok(vec![word.clone()]), crash()]).unwrap(), vec![word]);
+        assert!(combine(vec![Ok(vec![]), Ok(vec![])]).unwrap().is_empty());
+        assert!(matches!(combine(vec![Err(OcrError::Missing)]), Err(OcrError::Missing)));
+    }
+
+    #[test]
+    fn big_regions_are_scaled_less() {
+        assert_eq!(effective_scale((1600, 144), 2), 2);
+        assert_eq!(effective_scale((1600, 144), 4), 4);
+        assert_eq!(effective_scale((2560, 1440), 2), 1);
+        assert_eq!(effective_scale((1200, 800), 3), 2);
+        assert_eq!(effective_scale((8000, 8000), 2), 1);
+        assert_eq!(effective_scale((10, 10), 0), 1);
+    }
+
+    fn screen_with_box(d: &mut Vec<u8>) -> (u32, u32) {
+        let (w, h) = (400, 144);
+        *d = canvas(w, h, [0, 0, 0]);
+        fill(d, w, Region { x: 100, y: 40, w: 120, h: 50 }, [255, 255, 255]);
+        (w, h)
+    }
+
+    #[test]
+    fn line_read_falls_back_to_the_band() {
+        let mut d = Vec::new();
+        let (w, h) = screen_with_box(&mut d);
+        let screen = Screen { data: &d, stride: w as usize * 4, size: (w, h) };
+        let band = Region { x: 0, y: 0, w, h };
+        let mut asked = Vec::new();
+        let text = read_screen(&screen, band, Some((150, 62)), 2, |r, _| {
+            asked.push(r);
+            Ok(if r == band { vec![Word { text: "Hello".into(), left: 280, top: 110, width: 60, height: 20, block: 1, par: 1, line: 1, conf: 90.0 }] } else { vec![] })
+        })
+        .unwrap();
+        assert_eq!(asked, [Region { x: 100, y: 40, w: 120, h: 50 }, band]);
+        assert_eq!(text, "Hello");
+    }
+
+    #[test]
+    fn line_read_uses_panel_and_scaled_click() {
+        let mut d = Vec::new();
+        let (w, h) = screen_with_box(&mut d);
+        let screen = Screen { data: &d, stride: w as usize * 4, size: (w, h) };
+        let near = Word { text: "Near".into(), left: 90, top: 30, width: 60, height: 30, block: 1, par: 1, line: 1, conf: 90.0 };
+        let far = Word { text: "Far".into(), left: 90, top: 80, width: 60, height: 30, block: 1, par: 1, line: 2, conf: 90.0 };
+        let text = read_screen(&screen, Region { x: 0, y: 0, w, h }, Some((150, 62)), 2, |_, psm| {
+            assert_eq!(psm, LINE_PSM);
+            Ok(vec![near.clone(), far.clone()])
+        })
+        .unwrap();
+        assert_eq!(text, "Near");
+    }
+
+    #[test]
+    fn box_read_retries_the_panel() {
+        let mut d = Vec::new();
+        let (w, h) = screen_with_box(&mut d);
+        let screen = Screen { data: &d, stride: w as usize * 4, size: (w, h) };
+        let dragged = Region { x: 90, y: 30, w: 140, h: 70 };
+        let mut asked = Vec::new();
+        let text = read_screen(&screen, dragged, None, 2, |r, psm| {
+            assert_eq!(psm, BLOCK_PSM);
+            asked.push(r);
+            Ok(if asked.len() == 2 { vec![Word { text: "Inside".into(), left: 0, top: 0, width: 9, height: 9, block: 1, par: 1, line: 1, conf: 90.0 }] } else { vec![] })
+        })
+        .unwrap();
+        assert_eq!(asked, [dragged, Region { x: 100, y: 40, w: 120, h: 50 }]);
+        assert_eq!(text, "Inside");
     }
 
     #[test]

@@ -722,38 +722,17 @@ impl Daemon {
     }
 }
 
-fn recognise_crop(capture: &Capture, region: Region, scale: u32, langs: &[String], psm: u8) -> Result<Vec<ocr::Word>, String> {
-    let Some(image) = ocr::crop_scaled(&capture.data, capture.stride, (capture.width, capture.height), region, scale) else {
-        return Ok(Vec::new());
-    };
-    let png = image.encode_png().map_err(|e| e.to_string())?;
-    ocr::recognise(&png, langs, psm).map_err(|e| e.to_string())
-}
-
 fn read_region(capture: &Capture, region: Region, click: Option<(i32, i32)>, cfg: &OcrConfig) -> Result<String, String> {
-    let scale = cfg.scale.max(1);
     let installed = ocr::available_languages().map_err(|e| e.to_string())?;
     let langs = ocr::choose_languages(&cfg.languages, &installed).map_err(|e| e.to_string())?;
-    let full = (capture.width, capture.height);
-    match click {
-        Some((dx, dy)) => {
-            let at = (region.x + dx, region.y + dy);
-            let panel = ocr::panel_region(&capture.data, capture.stride, full, region, at);
-            let words = recognise_crop(capture, panel, scale, &langs, ocr::LINE_PSM)?;
-            let s = scale as i32;
-            Ok(ocr::pick_line(&words, (at.0 - panel.x.max(0)) * s, (at.1 - panel.y.max(0)) * s))
-        }
-        None => {
-            let text = ocr::block_text(&recognise_crop(capture, region, scale, &langs, ocr::BLOCK_PSM)?);
-            if !text.trim().is_empty() {
-                return Ok(text);
-            }
-            let centre = (region.x + region.w as i32 / 2, region.y + region.h as i32 / 2);
-            let panel = ocr::panel_region(&capture.data, capture.stride, full, region, centre);
-            if panel == region {
-                return Ok(text);
-            }
-            Ok(ocr::block_text(&recognise_crop(capture, panel, scale, &langs, ocr::BLOCK_PSM)?))
-        }
-    }
+    let screen = ocr::Screen { data: &capture.data, stride: capture.stride, size: (capture.width, capture.height) };
+    let at = click.map(|(dx, dy)| (region.x + dx, region.y + dy));
+    ocr::read_screen(&screen, region, at, cfg.scale, |r, psm| {
+        let scale = ocr::effective_scale((r.w, r.h), cfg.scale);
+        let Some(image) = ocr::crop_scaled(&capture.data, capture.stride, (capture.width, capture.height), r, scale) else {
+            return Ok(Vec::new());
+        };
+        let png = image.encode_png().map_err(|e| e.to_string())?;
+        ocr::recognise(&png, &langs, psm).map_err(|e| e.to_string())
+    })
 }
