@@ -216,7 +216,7 @@ fn rate_limited_google_is_remembered_in_the_state_folder() {
     assert!(state.starts_with("google "), "cooldown file: {state:?}");
 }
 
-fn fake_anki() -> String {
+fn anki_server(reply: fn(&str) -> &'static str) -> String {
     use std::io::{Read, Write};
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let url = format!("http://{}", listener.local_addr().unwrap());
@@ -237,18 +237,23 @@ fn fake_anki() -> String {
                     }
                 }
             }
-            let text = String::from_utf8_lossy(&got);
-            let reply = if text.contains("\"deckNames\"") || text.contains("\"modelNames\"") {
-                r#"{"result":[],"error":null}"#
-            } else if text.contains("\"addNote\"") {
-                r#"{"result":1,"error":null}"#
-            } else {
-                r#"{"result":6,"error":null}"#
-            };
-            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", reply.len(), reply);
+            let body = reply(&String::from_utf8_lossy(&got));
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body);
         }
     });
     url
+}
+
+fn fake_anki() -> String {
+    anki_server(|request| {
+        if request.contains("\"deckNames\"") || request.contains("\"modelNames\"") || request.contains("\"findNotes\"") {
+            r#"{"result":[],"error":null}"#
+        } else if request.contains("\"addNote\"") {
+            r#"{"result":1,"error":null}"#
+        } else {
+            r#"{"result":6,"error":null}"#
+        }
+    })
 }
 
 fn closed_url() -> String {
@@ -304,4 +309,25 @@ fn anki_off_says_how_to_turn_it_on() {
         .assert()
         .failure()
         .stderr("pock: Anki support is off; set enabled = true under [anki] in ~/.config/pock/config.toml\n");
+}
+
+fn refusing_anki() -> String {
+    anki_server(|_| r#"{"result":null,"error":"valid api key must be provided"}"#)
+}
+
+#[test]
+fn anki_status_tells_an_error_from_a_closed_anki() {
+    let d = tempfile::tempdir().unwrap();
+    anki_config(&d, &refusing_anki());
+    seed_starred(&d);
+    assert_eq!(stdout(pock(&d).args(["anki", "status"])), "Anki answered with an error: valid api key must be provided; 1 starred word waiting\n");
+}
+
+#[test]
+fn anki_sync_when_closed_fails_and_keeps_the_word() {
+    let d = tempfile::tempdir().unwrap();
+    let url = closed_url();
+    anki_config(&d, &url);
+    seed_starred(&d);
+    pock(&d).args(["anki", "sync"]).assert().failure().stderr(format!("pock: Anki is not reachable at {url}; 1 starred word waiting\n"));
 }

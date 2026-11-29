@@ -1,6 +1,6 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -60,7 +60,13 @@ enum Msg {
     Translated(u64, Box<Result<Translation, String>>),
     SpeechFailed(String),
     Recognized(u64, Result<String, String>),
-    Anki(u64, crate::anki::SyncReport),
+    Anki(u64, i64, crate::anki::SyncReport),
+}
+
+#[derive(Default)]
+struct AnkiQueue {
+    running: bool,
+    next: Option<(u64, i64)>,
 }
 
 struct OcrSession {
@@ -116,6 +122,7 @@ struct Daemon {
     monitor: Monitor,
     rounded: bool,
     speaking: Option<u64>,
+    anki_queue: Arc<Mutex<AnkiQueue>>,
     motion: Motion,
     monitors: Vec<Monitor>,
     pointer_moved: bool,
@@ -221,6 +228,7 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
         monitor: Monitor { x: 0, y: 0, w: 1920, h: 1080 },
         rounded: false,
         speaking: None,
+        anki_queue: Arc::default(),
         motion: Motion::default(),
         monitors: Vec::new(),
         pointer_moved: false,
@@ -279,8 +287,8 @@ impl Daemon {
                     let effects = self.controller.recognized(id, result);
                     self.run(effects);
                 }
-                Msg::Anki(id, report) => {
-                    if let Some(message) = crate::anki::star_notice(&report) {
+                Msg::Anki(id, row, report) => {
+                    if let Some(message) = crate::anki::star_notice(&report, row) {
                         let effects = self.controller.notice(id, &message);
                         self.run(effects);
                     }
@@ -561,8 +569,13 @@ impl Daemon {
                 let (starred, notice) = crate::history::star(self.store.as_ref(), self.settings.config.history.enabled, &translation, on);
                 let effects = self.controller.set_starred(starred, Some(&notice));
                 self.run(effects);
-                if on && starred && self.settings.config.anki.enabled {
-                    self.send_to_anki();
+                if on
+                    && starred
+                    && self.settings.config.anki.enabled
+                    && let Some(store) = &self.store
+                    && let Ok(Some(entry)) = store.find_exact(&translation.source_text, &translation.source_lang, &translation.target_lang)
+                {
+                    self.send_to_anki(entry.id);
                 }
             }
             Effect::Record(t, origin) => {
@@ -601,24 +614,42 @@ impl Daemon {
         Ok(())
     }
 
-    fn send_to_anki(&self) {
-        let Some(id) = self.controller.current_id() else { return };
+    fn send_to_anki(&self, row: i64) {
+        let Some(popup) = self.controller.current_id() else { return };
+        {
+            let mut q = self.anki_queue.lock().unwrap_or_else(|e| e.into_inner());
+            q.next = Some((popup, row));
+            if q.running {
+                return;
+            }
+            q.running = true;
+        }
+        let queue = self.anki_queue.clone();
         let config = self.settings.config.clone();
         let tx = self.tx.clone();
         let waker = self.waker.clone();
         std::thread::spawn(move || {
-            let report = match Store::open(&config::history_path()) {
-                Ok(store) => {
-                    let timeout = Duration::from_millis(config.engines.timeout_ms);
-                    let anki = crate::anki::Anki::new(&config.anki, timeout);
-                    let url = config.speech.google_url.clone().unwrap_or_else(|| crate::speech::TTS_URL.to_string());
-                    let sound = |t: &Translation| crate::speech::fetch_google(&url, &t.source_text, &t.source_lang, timeout).ok();
-                    crate::anki::sync(&anki, &store, &sound, now())
+            let timeout = Duration::from_millis(config.engines.timeout_ms);
+            let anki = crate::anki::Anki::new(&config.anki, timeout);
+            let sound = crate::anki::pronunciation(&config.speech, timeout);
+            loop {
+                let Some((popup, row)) = ({
+                    let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
+                    let next = q.next.take();
+                    if next.is_none() {
+                        q.running = false;
+                    }
+                    next
+                }) else {
+                    return;
+                };
+                let report = match Store::open(&config::history_path()) {
+                    Ok(store) => crate::anki::sync(&anki, &store, &sound, now(), Some(row), Some(crate::anki::POPUP_LIMIT)),
+                    Err(e) => crate::anki::SyncReport { failed: vec![("history".to_string(), e.to_string())], ..Default::default() },
+                };
+                if tx.send(Msg::Anki(popup, row, report)).is_ok() {
+                    waker.wake();
                 }
-                Err(e) => crate::anki::SyncReport { failed: vec![("history".to_string(), e.to_string())], ..Default::default() },
-            };
-            if tx.send(Msg::Anki(id, report)).is_ok() {
-                waker.wake();
             }
         });
     }

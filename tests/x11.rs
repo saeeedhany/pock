@@ -1373,3 +1373,29 @@ fn star_waits_when_anki_is_closed() {
     assert_eq!(viewable_pock_windows(), 1);
     xdotool(&["key", "Escape"]);
 }
+
+#[test]
+#[ignore]
+fn a_waiting_word_goes_with_the_next_star() {
+    let d = Daemon::start();
+    with_anki(&d, &closed_port_url());
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "good night"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("good night")));
+    xdotool(&["key", "f"]);
+    let status = || String::from_utf8(d.run(&["anki", "status"]).stdout).unwrap();
+    assert!(wait_until(3000, || status().contains("1 starred word waiting")), "{}", status());
+    xdotool(&["key", "Escape"]);
+    let (url, bodies) = recording_anki();
+    let conf = d.dir.path().join("config/pock/config.toml");
+    let text = std::fs::read_to_string(&conf).unwrap();
+    let start = text.find("[anki]").unwrap();
+    std::fs::write(&conf, format!("{}[anki]\nenabled = true\nurl = \"{url}\"\n[speech]\ngoogle_url = \"{}/tts\"\n", &text[..start], closed_port_url())).unwrap();
+    assert!(d.run(&["reload"]).status.success());
+    assert!(d.run(&["popup", "--text", "good evening"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("good evening")));
+    xdotool(&["key", "f"]);
+    let added = |w: &str| bodies.lock().unwrap().iter().any(|b| b.contains("\"addNote\"") && b.contains(w));
+    assert!(wait_until(5000, || added("good night") && added("good evening")), "{:?}", bodies.lock().unwrap());
+    xdotool(&["key", "Escape"]);
+}

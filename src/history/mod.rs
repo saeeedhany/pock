@@ -136,10 +136,11 @@ impl Store {
         if version > SCHEMA_VERSION {
             return Err(HistoryError::NewerSchema(version));
         }
-        if version == 0 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA} {ADD_ANKI} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
-        } else if version == 1 {
-            conn.execute_batch(&format!("BEGIN; {ADD_ANKI} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
+        if version < SCHEMA_VERSION {
+            conn.execute_batch("BEGIN IMMEDIATE")?;
+            let migrated = Store::migrate(&conn);
+            conn.execute_batch(if migrated.is_ok() { "COMMIT" } else { "ROLLBACK" })?;
+            migrated?;
         }
         Ok(Store { conn })
     }
@@ -214,6 +215,21 @@ impl Store {
             .optional()?
             .map(Store::finish)
             .transpose()
+    }
+
+    fn migrate(conn: &Connection) -> Result<(), HistoryError> {
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version == 0 {
+            conn.execute_batch(SCHEMA)?;
+        }
+        if version < 2 {
+            let has: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name = 'anki_sent'", [], |r| r.get(0))?;
+            if has == 0 {
+                conn.execute_batch(ADD_ANKI)?;
+            }
+            conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+        }
+        Ok(())
     }
 
     pub fn pending_anki(&self) -> Result<Vec<Entry>, HistoryError> {
@@ -362,6 +378,34 @@ mod tests {
         let version: i64 = s.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
         assert_eq!(version, 2);
         assert_eq!(s.pending_anki().unwrap().len(), 1);
+    }
+
+    fn version_one_file(path: &std::path::Path) {
+        let conn = Connection::open(path).unwrap();
+        conn.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;")).unwrap();
+    }
+
+    #[test]
+    fn version_one_opened_by_many_at_once_upgrades_once() {
+        for _ in 0..10 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("history.db");
+            version_one_file(&path);
+            let results: Vec<bool> = std::thread::scope(|s| {
+                let handles: Vec<_> = (0..8).map(|_| s.spawn(|| Store::open(&path).is_ok())).collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            assert!(results.iter().all(|ok| *ok), "{results:?}");
+        }
+    }
+
+    #[test]
+    fn version_one_that_already_has_the_column_opens() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        version_one_file(&path);
+        Connection::open(&path).unwrap().execute_batch(ADD_ANKI).unwrap();
+        assert!(Store::open(&path).is_ok());
     }
 
     #[test]

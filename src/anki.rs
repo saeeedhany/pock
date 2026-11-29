@@ -4,12 +4,14 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 pub use crate::config::AnkiConfig;
+use crate::config::{SpeechConfig, SpeechProvider};
 use crate::history::Store;
 use crate::lang;
 use crate::model::Translation;
 
 pub const NOTE_TYPE: &str = "pock";
 pub const NOTE_FIELDS: [&str; 7] = ["Word", "Translation", "Reading", "Meanings", "Example", "Sound", "Languages"];
+pub const POPUP_LIMIT: usize = 10;
 const MEANING_GROUPS: usize = 2;
 const MEANING_WORDS: usize = 6;
 
@@ -34,10 +36,16 @@ const CSS: &str = ".card { font-family: \"Noto Sans\", \"Noto Sans Arabic\", san
 pub enum AnkiError {
     #[error("Anki is not reachable: {0}")]
     Unreachable(String),
-    #[error("already in Anki")]
-    Duplicate,
     #[error("{0}")]
     Api(String),
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum Outcome {
+    Sent,
+    Already,
+    Failed(String),
+    Waiting,
 }
 
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -46,10 +54,11 @@ pub struct SyncReport {
     pub already: usize,
     pub failed: Vec<(String, String)>,
     pub unreachable: bool,
+    pub outcomes: Vec<(i64, Outcome)>,
 }
 
 fn escape(s: &str) -> String {
-    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;")
+    s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\n', "<br>")
 }
 
 fn language_name(code: &str) -> String {
@@ -79,15 +88,41 @@ pub fn fields(t: &Translation) -> Vec<(&'static str, String)> {
     ]
 }
 
+fn search_value(s: &str) -> String {
+    s.replace('\\', "\\\\").replace('"', "\\\"").replace('*', "\\*").replace('_', "\\_")
+}
+
+pub fn search_query(deck: &str, t: &Translation) -> String {
+    let f = fields(t);
+    let get = |name: &str| f.iter().find(|(n, _)| *n == name).map(|(_, v)| search_value(v)).unwrap_or_default();
+    format!("deck:\"{}\" note:{NOTE_TYPE} \"Word:{}\" \"Languages:{}\"", search_value(deck), get("Word"), get("Languages"))
+}
+
+pub fn pronunciation(speech: &SpeechConfig, timeout: Duration) -> impl Fn(&Translation) -> Option<Vec<u8>> + Send + 'static {
+    let google = speech.provider == SpeechProvider::Google;
+    let url = speech.google_url.clone().unwrap_or_else(|| crate::speech::TTS_URL.to_string());
+    move |t: &Translation| {
+        if !google {
+            return None;
+        }
+        let mut bytes = Vec::new();
+        for chunk in crate::speech::tts_chunks(&t.source_text) {
+            bytes.extend(crate::speech::fetch_google(&url, &chunk, &t.source_lang, timeout).ok()?);
+        }
+        (!bytes.is_empty()).then_some(bytes)
+    }
+}
+
 pub struct Anki {
     agent: ureq::Agent,
     url: String,
     deck: String,
+    key: Option<String>,
 }
 
 impl Anki {
     pub fn new(cfg: &AnkiConfig, timeout: Duration) -> Anki {
-        Anki { agent: crate::engine::agent(timeout), url: cfg.url.clone(), deck: cfg.deck.clone() }
+        Anki { agent: crate::engine::agent(timeout), url: cfg.url.clone(), deck: cfg.deck.clone(), key: cfg.key.clone() }
     }
 
     pub fn url(&self) -> &str {
@@ -95,47 +130,61 @@ impl Anki {
     }
 
     fn call(&self, action: &str, params: Value) -> Result<Value, AnkiError> {
-        let body = json!({ "action": action, "version": 6, "params": params }).to_string();
+        let mut body = json!({ "action": action, "version": 6, "params": params });
+        if let Some(key) = &self.key {
+            body["key"] = json!(key);
+        }
         let mut resp = self
             .agent
             .post(&self.url)
             .header("Content-Type", "application/json")
-            .send(body)
+            .send(body.to_string())
             .map_err(|e| AnkiError::Unreachable(e.to_string()))?;
         let text = resp.body_mut().read_to_string().map_err(|e| AnkiError::Unreachable(e.to_string()))?;
         let reply: Value = serde_json::from_str(&text).map_err(|_| AnkiError::Api(format!("unexpected reply from {}", self.url)))?;
         match reply.get("error").and_then(Value::as_str) {
-            Some(e) if e.contains("duplicate") => Err(AnkiError::Duplicate),
             Some(e) => Err(AnkiError::Api(e.to_string())),
             None => Ok(reply.get("result").cloned().unwrap_or(Value::Null)),
         }
     }
 
-    pub fn reachable(&self) -> bool {
-        self.call("version", json!({})).is_ok()
+    pub fn check(&self) -> Result<(), AnkiError> {
+        self.call("version", json!({})).map(|_| ())
     }
 
-    fn has(&self, action: &str, name: &str) -> Result<bool, AnkiError> {
-        Ok(self.call(action, json!({}))?.as_array().is_some_and(|names| names.iter().any(|n| n.as_str() == Some(name))))
+    fn names(&self, action: &str, params: Value) -> Result<Vec<String>, AnkiError> {
+        Ok(self.call(action, params)?.as_array().map(|a| a.iter().filter_map(|n| n.as_str().map(str::to_string)).collect()).unwrap_or_default())
     }
 
     fn setup(&self) -> Result<(), AnkiError> {
-        if !self.has("deckNames", &self.deck)? {
+        if !self.names("deckNames", json!({}))?.contains(&self.deck) {
             self.call("createDeck", json!({ "deck": self.deck }))?;
         }
-        if !self.has("modelNames", NOTE_TYPE)? {
-            self.call(
-                "createModel",
-                json!({
-                    "modelName": NOTE_TYPE,
-                    "inOrderFields": NOTE_FIELDS,
-                    "css": CSS,
-                    "isCloze": false,
-                    "cardTemplates": [{ "Name": NOTE_TYPE, "Front": FRONT, "Back": BACK }],
-                }),
-            )?;
+        if self.names("modelNames", json!({}))?.iter().any(|n| n == NOTE_TYPE) {
+            let have = self.names("modelFieldNames", json!({ "modelName": NOTE_TYPE }))?;
+            if !NOTE_FIELDS.iter().all(|f| have.iter().any(|h| h == f)) {
+                return Err(AnkiError::Api(format!("Anki already has a note type called {NOTE_TYPE} with other fields; rename it in Anki and pock will make its own")));
+            }
+            return Ok(());
         }
-        Ok(())
+        let created = self.call(
+            "createModel",
+            json!({
+                "modelName": NOTE_TYPE,
+                "inOrderFields": NOTE_FIELDS,
+                "css": CSS,
+                "isCloze": false,
+                "cardTemplates": [{ "Name": NOTE_TYPE, "Front": FRONT, "Back": BACK }],
+            }),
+        );
+        match created {
+            Err(AnkiError::Api(e)) if e.contains("already exists") => Ok(()),
+            other => other.map(|_| ()),
+        }
+    }
+
+    fn exists(&self, t: &Translation) -> Result<bool, AnkiError> {
+        Ok(self.call("findNotes", json!({ "query": search_query(&self.deck, t) }))?.as_array().is_some_and(|a| !a.is_empty()))
     }
 
     fn add(&self, t: &Translation, id: i64, sound: Option<Vec<u8>>) -> Result<(), AnkiError> {
@@ -144,7 +193,7 @@ impl Anki {
             "deckName": self.deck,
             "modelName": NOTE_TYPE,
             "fields": fields,
-            "options": { "allowDuplicate": false, "duplicateScope": "deck" },
+            "options": { "allowDuplicate": true },
             "tags": ["pock"],
         });
         if let Some(bytes) = sound {
@@ -159,21 +208,9 @@ impl Anki {
     }
 }
 
-pub fn star_notice(report: &SyncReport) -> Option<String> {
-    if report.sent > 0 {
-        Some("Starred, sent to Anki".to_string())
-    } else if report.already > 0 {
-        Some("Starred, already in Anki".to_string())
-    } else if report.unreachable {
-        Some("Starred, will go to Anki when it is open".to_string())
-    } else {
-        report.failed.first().map(|(_, why)| format!("Starred, Anki said: {why}"))
-    }
-}
-
-pub fn sync(anki: &Anki, store: &Store, sound: &dyn Fn(&Translation) -> Option<Vec<u8>>, now: i64) -> SyncReport {
+pub fn sync(anki: &Anki, store: &Store, sound: &dyn Fn(&Translation) -> Option<Vec<u8>>, now: i64, first: Option<i64>, limit: Option<usize>) -> SyncReport {
     let mut report = SyncReport::default();
-    let pending = match store.pending_anki() {
+    let mut pending = match store.pending_anki() {
         Ok(p) => p,
         Err(e) => {
             report.failed.push(("history".to_string(), e.to_string()));
@@ -183,35 +220,66 @@ pub fn sync(anki: &Anki, store: &Store, sound: &dyn Fn(&Translation) -> Option<V
     if pending.is_empty() {
         return report;
     }
+    if let Some(id) = first
+        && let Some(i) = pending.iter().position(|e| e.id == id)
+    {
+        let entry = pending.remove(i);
+        pending.insert(0, entry);
+    }
+    let mut waiting: Vec<i64> = pending.iter().map(|e| e.id).collect();
+    let finish = |mut report: SyncReport, waiting: Vec<i64>| {
+        report.outcomes.extend(waiting.into_iter().map(|id| (id, Outcome::Waiting)));
+        report
+    };
     match anki.setup() {
         Ok(()) => {}
         Err(AnkiError::Unreachable(_)) => {
             report.unreachable = true;
-            return report;
+            return finish(report, waiting);
         }
         Err(e) => {
             report.failed.push(("Anki".to_string(), e.to_string()));
+            report.outcomes.extend(waiting.into_iter().map(|id| (id, Outcome::Failed(e.to_string()))));
             return report;
         }
     }
-    for entry in pending {
+    for entry in pending.iter().take(limit.unwrap_or(usize::MAX)) {
         let t = &entry.translation;
-        let mark = |r: &mut usize| {
-            if store.mark_anki_sent(entry.id, now).is_ok() {
-                *r += 1;
-            }
+        let result = match anki.exists(t) {
+            Ok(true) => Ok(Outcome::Already),
+            Ok(false) => anki.add(t, entry.id, sound(t)).map(|()| Outcome::Sent),
+            Err(e) => Err(e),
         };
-        match anki.add(t, entry.id, sound(t)) {
-            Ok(()) => mark(&mut report.sent),
-            Err(AnkiError::Duplicate) => mark(&mut report.already),
+        let outcome = match result {
+            Ok(o) if store.mark_anki_sent(entry.id, now).is_ok() => o,
+            Ok(_) => Outcome::Failed("could not record it in history".to_string()),
             Err(AnkiError::Unreachable(_)) => {
                 report.unreachable = true;
                 break;
             }
-            Err(AnkiError::Api(m)) => report.failed.push((t.source_text.clone(), m)),
+            Err(AnkiError::Api(m)) => Outcome::Failed(m),
+        };
+        match &outcome {
+            Outcome::Sent => report.sent += 1,
+            Outcome::Already => report.already += 1,
+            Outcome::Failed(m) => report.failed.push((t.source_text.clone(), m.clone())),
+            Outcome::Waiting => {}
         }
+        waiting.retain(|id| *id != entry.id);
+        report.outcomes.push((entry.id, outcome));
     }
-    report
+    finish(report, waiting)
+}
+
+pub fn star_notice(report: &SyncReport, row: i64) -> Option<String> {
+    let outcome = report.outcomes.iter().find(|(id, _)| *id == row).map(|(_, o)| o)?;
+    Some(match outcome {
+        Outcome::Sent => "Starred, sent to Anki".to_string(),
+        Outcome::Already => "Starred, already in Anki".to_string(),
+        Outcome::Failed(why) => format!("Starred, Anki said: {why}"),
+        Outcome::Waiting if report.unreachable => "Starred, will go to Anki when it is open".to_string(),
+        Outcome::Waiting => "Starred, will go to Anki with the next sync".to_string(),
+    })
 }
 
 #[cfg(test)]
@@ -220,6 +288,7 @@ mod tests {
     use crate::history::{Origin, Store};
     use crate::model::{DictEntry, DictGroup, Translation};
     use serde_json::{Value, json};
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::{Arc, Mutex};
 
     type Calls = Arc<Mutex<Vec<(String, Value)>>>;
@@ -233,28 +302,32 @@ mod tests {
         let respond = Arc::new(respond);
         std::thread::spawn(move || {
             for mut stream in listener.incoming().flatten() {
-                let mut got = Vec::new();
-                let mut buf = [0u8; 65536];
-                let body = loop {
-                    let Ok(n) = stream.read(&mut buf) else { break None };
-                    if n == 0 {
-                        break None;
-                    }
-                    got.extend_from_slice(&buf[..n]);
-                    let text = String::from_utf8_lossy(&got).to_string();
-                    if let Some(end) = text.find("\r\n\r\n") {
-                        let len = text[..end].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
-                        if got.len() >= end + 4 + len {
-                            break Some(got[end + 4..end + 4 + len].to_vec());
+                let seen = seen.clone();
+                let respond = respond.clone();
+                std::thread::spawn(move || {
+                    let mut got = Vec::new();
+                    let mut buf = [0u8; 65536];
+                    let body = loop {
+                        let Ok(n) = stream.read(&mut buf) else { break None };
+                        if n == 0 {
+                            break None;
                         }
-                    }
-                };
-                let Some(body) = body else { continue };
-                let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
-                let action = req["action"].as_str().unwrap_or_default().to_string();
-                seen.lock().unwrap().push((action.clone(), req["params"].clone()));
-                let reply = respond(&action, &req["params"]).to_string();
-                let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", reply.len(), reply);
+                        got.extend_from_slice(&buf[..n]);
+                        let text = String::from_utf8_lossy(&got).to_string();
+                        if let Some(end) = text.find("\r\n\r\n") {
+                            let len = text[..end].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                            if got.len() >= end + 4 + len {
+                                break Some(got[end + 4..end + 4 + len].to_vec());
+                            }
+                        }
+                    };
+                    let Some(body) = body else { return };
+                    let req: Value = serde_json::from_slice(&body).unwrap_or(Value::Null);
+                    let action = req["action"].as_str().unwrap_or_default().to_string();
+                    seen.lock().unwrap().push((action.clone(), req.clone()));
+                    let reply = respond(&action, &req["params"]).to_string();
+                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", reply.len(), reply);
+                });
             }
         });
         (url, calls)
@@ -262,14 +335,18 @@ mod tests {
 
     fn fresh_anki(action: &str, _: &Value) -> Value {
         match action {
-            "deckNames" | "modelNames" => json!({"result": [], "error": null}),
+            "deckNames" | "modelNames" | "findNotes" => json!({"result": [], "error": null}),
             "addNote" => json!({"result": 1500000000000u64, "error": null}),
             _ => json!({"result": null, "error": null}),
         }
     }
 
     fn cfg(url: &str) -> AnkiConfig {
-        AnkiConfig { enabled: true, url: url.to_string(), deck: "pock".to_string() }
+        AnkiConfig { enabled: true, url: url.to_string(), deck: "pock".to_string(), key: None }
+    }
+
+    fn anki(url: &str) -> Anki {
+        Anki::new(&cfg(url), Duration::from_secs(2))
     }
 
     fn run_tr() -> Translation {
@@ -290,10 +367,15 @@ mod tests {
         }
     }
 
+    fn starred(s: &Store, t: &Translation, now: i64) -> i64 {
+        let id = s.record(t, Origin::Popup, now).unwrap();
+        s.set_starred(id, true).unwrap();
+        id
+    }
+
     fn starred_store() -> (Store, i64) {
         let s = Store::open_in_memory().unwrap();
-        let id = s.record(&run_tr(), Origin::Popup, 10).unwrap();
-        s.set_starred(id, true).unwrap();
+        let id = starred(&s, &run_tr(), 10);
         (s, id)
     }
 
@@ -305,19 +387,8 @@ mod tests {
         calls.lock().unwrap().iter().map(|(a, _)| a.clone()).collect()
     }
 
-    #[test]
-    fn star_notice_reads_the_report() {
-        let r = |sent, already, failed: &[(&str, &str)], unreachable| SyncReport {
-            sent,
-            already,
-            failed: failed.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
-            unreachable,
-        };
-        assert_eq!(star_notice(&r(1, 0, &[], false)).as_deref(), Some("Starred, sent to Anki"));
-        assert_eq!(star_notice(&r(0, 1, &[], false)).as_deref(), Some("Starred, already in Anki"));
-        assert_eq!(star_notice(&r(0, 0, &[], true)).as_deref(), Some("Starred, will go to Anki when it is open"));
-        assert_eq!(star_notice(&r(0, 0, &[("Anki", "valid api key must be provided")], false)).as_deref(), Some("Starred, Anki said: valid api key must be provided"));
-        assert_eq!(star_notice(&r(0, 0, &[], false)), None);
+    fn request(calls: &Calls, action: &str) -> Vec<Value> {
+        calls.lock().unwrap().iter().filter(|(a, _)| a == action).map(|(_, r)| r.clone()).collect()
     }
 
     #[test]
@@ -335,6 +406,14 @@ mod tests {
     }
 
     #[test]
+    fn line_breaks_survive() {
+        let mut t = run_tr();
+        t.source_text = "first line\nsecond line".into();
+        let f: std::collections::HashMap<_, _> = fields(&t).into_iter().collect();
+        assert_eq!(f["Word"], "first line<br>second line");
+    }
+
+    #[test]
     fn source_reading_wins_over_the_translation_reading() {
         let mut t = run_tr();
         t.source_translit = Some("rʌn".into());
@@ -343,75 +422,178 @@ mod tests {
     }
 
     #[test]
+    fn search_query_names_word_and_languages_safely() {
+        let mut t = run_tr();
+        t.source_text = "say \"hi\"_*".into();
+        let q = search_query("My deck", &t);
+        assert_eq!(q, r#"deck:"My deck" note:pock "Word:say &quot;hi&quot;\_\*" "Languages:English → Arabic""#);
+    }
+
+    #[test]
     fn sync_creates_deck_and_note_type_once_then_adds() {
         let (url, calls) = fake(fresh_anki);
         let (store, id) = starred_store();
-        let anki = Anki::new(&cfg(&url), std::time::Duration::from_secs(2));
-        let report = sync(&anki, &store, &no_sound, 20);
+        let report = sync(&anki(&url), &store, &no_sound, 20, None, None);
         assert_eq!((report.sent, report.already, report.failed.len(), report.unreachable), (1, 0, 0, false));
+        assert_eq!(report.outcomes, vec![(id, Outcome::Sent)]);
         let a = actions(&calls);
-        for needed in ["deckNames", "createDeck", "modelNames", "createModel", "addNote"] {
+        for needed in ["deckNames", "createDeck", "modelNames", "createModel", "findNotes", "addNote"] {
             assert!(a.contains(&needed.to_string()), "{a:?}");
         }
-        let add = calls.lock().unwrap().iter().find(|(a, _)| a == "addNote").unwrap().1.clone();
-        assert_eq!(add["note"]["deckName"], "pock");
-        assert_eq!(add["note"]["modelName"], "pock");
-        assert_eq!(add["note"]["fields"]["Word"], "run");
-        assert_eq!(add["note"]["options"]["allowDuplicate"], false);
-        assert!(add["note"].get("audio").is_none());
+        let add = &request(&calls, "addNote")[0]["params"]["note"];
+        assert_eq!(add["deckName"], "pock");
+        assert_eq!(add["modelName"], "pock");
+        assert_eq!(add["fields"]["Word"], "run");
+        assert!(add.get("audio").is_none());
         assert!(store.pending_anki().unwrap().is_empty());
-        assert!(store.get(id).unwrap().is_some());
         calls.lock().unwrap().clear();
-        let again = sync(&anki, &store, &no_sound, 30);
-        assert_eq!(again.sent, 0);
+        assert_eq!(sync(&anki(&url), &store, &no_sound, 30, None, None).sent, 0);
         assert!(calls.lock().unwrap().is_empty(), "nothing pending means no requests");
     }
 
     #[test]
+    fn the_same_word_in_two_language_pairs_becomes_two_cards() {
+        let (url, calls) = fake(fresh_anki);
+        let store = Store::open_in_memory().unwrap();
+        starred(&store, &run_tr(), 10);
+        let mut fr = run_tr();
+        fr.target_lang = "fr".into();
+        fr.text = "courir".into();
+        starred(&store, &fr, 11);
+        let report = sync(&anki(&url), &store, &no_sound, 20, None, None);
+        assert_eq!(report.sent, 2);
+        let queries: Vec<String> = request(&calls, "findNotes").iter().map(|r| r["params"]["query"].as_str().unwrap().to_string()).collect();
+        assert!(queries.iter().any(|q| q.contains("Languages:English → French")), "{queries:?}");
+    }
+
+    #[test]
+    fn a_card_already_there_is_counted_and_gets_no_sound() {
+        let (url, calls) = fake(|action, p| match action {
+            "findNotes" => json!({"result": [42], "error": null}),
+            _ => fresh_anki(action, p),
+        });
+        let (store, id) = starred_store();
+        let fetched = AtomicUsize::new(0);
+        let sound = |_: &Translation| {
+            fetched.fetch_add(1, Ordering::SeqCst);
+            Some(vec![1u8])
+        };
+        let report = sync(&anki(&url), &store, &sound, 20, None, None);
+        assert_eq!((report.sent, report.already), (0, 1));
+        assert_eq!(report.outcomes, vec![(id, Outcome::Already)]);
+        assert_eq!(fetched.load(Ordering::SeqCst), 0);
+        assert!(request(&calls, "addNote").is_empty());
+        assert!(store.pending_anki().unwrap().is_empty());
+    }
+
+    #[test]
     fn existing_deck_and_note_type_are_not_created_again() {
-        let (url, calls) = fake(|action, _| match action {
+        let (url, calls) = fake(|action, p| match action {
             "deckNames" => json!({"result": ["Default", "pock"], "error": null}),
             "modelNames" => json!({"result": ["Basic", "pock"], "error": null}),
-            "addNote" => json!({"result": 1, "error": null}),
-            _ => json!({"result": null, "error": null}),
+            "modelFieldNames" => json!({"result": NOTE_FIELDS, "error": null}),
+            _ => fresh_anki(action, p),
         });
         let (store, _) = starred_store();
-        sync(&Anki::new(&cfg(&url), std::time::Duration::from_secs(2)), &store, &no_sound, 20);
+        assert_eq!(sync(&anki(&url), &store, &no_sound, 20, None, None).sent, 1);
         let a = actions(&calls);
         assert!(!a.contains(&"createDeck".to_string()) && !a.contains(&"createModel".to_string()), "{a:?}");
     }
 
     #[test]
-    fn duplicate_counts_as_already_there() {
+    fn a_foreign_note_type_called_pock_is_reported() {
         let (url, _) = fake(|action, p| match action {
-            "addNote" => json!({"result": null, "error": "cannot create note because it is a duplicate"}),
+            "modelNames" => json!({"result": ["pock"], "error": null}),
+            "modelFieldNames" => json!({"result": ["Front", "Back"], "error": null}),
             _ => fresh_anki(action, p),
         });
         let (store, _) = starred_store();
-        let report = sync(&Anki::new(&cfg(&url), std::time::Duration::from_secs(2)), &store, &no_sound, 20);
-        assert_eq!((report.sent, report.already, report.failed.len()), (0, 1, 0));
-        assert!(store.pending_anki().unwrap().is_empty());
+        let report = sync(&anki(&url), &store, &no_sound, 20, None, None);
+        assert!(report.failed.iter().any(|(_, m)| m.contains("other fields")), "{:?}", report.failed);
+        assert_eq!(store.pending_anki().unwrap().len(), 1);
     }
 
     #[test]
-    fn anki_error_keeps_the_row_pending() {
-        let (url, _) = fake(|_, _| json!({"result": null, "error": "valid api key must be provided"}));
+    fn a_note_type_made_at_the_same_moment_is_fine() {
+        let (url, _) = fake(|action, p| match action {
+            "createModel" => json!({"result": null, "error": "Model name already exists"}),
+            _ => fresh_anki(action, p),
+        });
         let (store, _) = starred_store();
-        let report = sync(&Anki::new(&cfg(&url), std::time::Duration::from_secs(2)), &store, &no_sound, 20);
+        assert_eq!(sync(&anki(&url), &store, &no_sound, 20, None, None).sent, 1);
+    }
+
+    #[test]
+    fn an_anki_error_on_add_keeps_the_row_pending() {
+        let (url, _) = fake(|action, p| match action {
+            "addNote" => json!({"result": null, "error": "valid api key must be provided"}),
+            _ => fresh_anki(action, p),
+        });
+        let (store, id) = starred_store();
+        let report = sync(&anki(&url), &store, &no_sound, 20, None, None);
         assert_eq!(report.sent, 0);
-        assert!(report.failed.iter().any(|(_, m)| m.contains("valid api key")), "{:?}", report.failed);
+        assert_eq!(report.outcomes, vec![(id, Outcome::Failed("valid api key must be provided".into()))]);
+        assert_eq!(store.pending_anki().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn anki_going_away_after_setup_stops_and_keeps_rows() {
+        let (url, _) = fake(|action, p| {
+            if action == "addNote" {
+                std::thread::sleep(Duration::from_millis(1500));
+            }
+            fresh_anki(action, p)
+        });
+        let (store, id) = starred_store();
+        let slow = Anki::new(&cfg(&url), Duration::from_millis(500));
+        let report = sync(&slow, &store, &no_sound, 20, None, None);
+        assert!(report.unreachable);
+        assert_eq!(report.outcomes, vec![(id, Outcome::Waiting)]);
         assert_eq!(store.pending_anki().unwrap().len(), 1);
     }
 
     #[test]
     fn closed_anki_is_unreachable() {
         let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
-        let (store, _) = starred_store();
-        let anki = Anki::new(&cfg(&format!("http://127.0.0.1:{port}")), std::time::Duration::from_secs(2));
-        assert!(!anki.reachable());
-        let report = sync(&anki, &store, &no_sound, 20);
+        let (store, id) = starred_store();
+        let a = anki(&format!("http://127.0.0.1:{port}"));
+        assert!(matches!(a.check(), Err(AnkiError::Unreachable(_))));
+        let report = sync(&a, &store, &no_sound, 20, None, None);
         assert!(report.unreachable);
+        assert_eq!(star_notice(&report, id).as_deref(), Some("Starred, will go to Anki when it is open"));
         assert_eq!(store.pending_anki().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn an_answering_anki_with_an_error_is_not_called_unreachable() {
+        let (url, _) = fake(|_, _| json!({"result": null, "error": "valid api key must be provided"}));
+        assert_eq!(anki(&url).check(), Err(AnkiError::Api("valid api key must be provided".into())));
+    }
+
+    #[test]
+    fn the_key_goes_with_every_request() {
+        let (url, calls) = fake(fresh_anki);
+        let mut c = cfg(&url);
+        c.key = Some("secret".into());
+        Anki::new(&c, Duration::from_secs(2)).check().unwrap();
+        assert_eq!(request(&calls, "version")[0]["key"], "secret");
+    }
+
+    #[test]
+    fn the_starred_word_goes_first_and_the_limit_holds() {
+        let (url, _) = fake(fresh_anki);
+        let store = Store::open_in_memory().unwrap();
+        let mut ids = Vec::new();
+        for (i, w) in ["one", "two", "three"].iter().enumerate() {
+            let mut t = run_tr();
+            t.source_text = w.to_string();
+            ids.push(starred(&store, &t, 10 + i as i64));
+        }
+        let report = sync(&anki(&url), &store, &no_sound, 20, Some(ids[2]), Some(1));
+        assert_eq!(report.sent, 1);
+        assert_eq!(star_notice(&report, ids[2]).as_deref(), Some("Starred, sent to Anki"));
+        assert_eq!(star_notice(&report, ids[0]).as_deref(), Some("Starred, will go to Anki with the next sync"));
+        assert_eq!(store.pending_anki().unwrap().len(), 2);
     }
 
     #[test]
@@ -419,10 +601,36 @@ mod tests {
         let (url, calls) = fake(fresh_anki);
         let (store, id) = starred_store();
         let sound = |_: &Translation| Some(vec![1u8, 2, 3]);
-        sync(&Anki::new(&cfg(&url), std::time::Duration::from_secs(2)), &store, &sound, 20);
-        let add = calls.lock().unwrap().iter().find(|(a, _)| a == "addNote").unwrap().1.clone();
-        assert_eq!(add["note"]["audio"][0]["data"], "AQID");
-        assert_eq!(add["note"]["audio"][0]["filename"], format!("pock-{id}.mp3"));
-        assert_eq!(add["note"]["audio"][0]["fields"][0], "Sound");
+        sync(&anki(&url), &store, &sound, 20, None, None);
+        let add = &request(&calls, "addNote")[0]["params"]["note"];
+        assert_eq!(add["audio"][0]["data"], "AQID");
+        assert_eq!(add["audio"][0]["filename"], format!("pock-{id}.mp3"));
+        assert_eq!(add["audio"][0]["fields"][0], "Sound");
+    }
+
+    #[test]
+    fn pronunciation_follows_the_speech_setting() {
+        let speech = SpeechConfig { provider: SpeechProvider::Espeak, google_url: Some("http://127.0.0.1:9/tts".into()) };
+        assert!(pronunciation(&speech, Duration::from_secs(1))(&run_tr()).is_none());
+    }
+
+    #[test]
+    fn long_text_is_pronounced_in_chunks() {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut s in listener.incoming().flatten() {
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nAB");
+            }
+        });
+        let speech = SpeechConfig { provider: SpeechProvider::Google, google_url: Some(format!("http://{addr}/tts")) };
+        let mut t = run_tr();
+        t.source_text = "This is one sentence. ".repeat(30);
+        let chunks = crate::speech::tts_chunks(&t.source_text).len();
+        assert!(chunks > 1);
+        assert_eq!(pronunciation(&speech, Duration::from_secs(2))(&t).unwrap().len(), 2 * chunks);
     }
 }

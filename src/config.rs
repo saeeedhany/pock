@@ -24,6 +24,7 @@ pub struct AnkiConfig {
     pub enabled: bool,
     pub url: String,
     pub deck: String,
+    pub key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -177,6 +178,7 @@ struct RawAnki {
     enabled: Option<bool>,
     url: Option<String>,
     deck: Option<String>,
+    key: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -262,7 +264,7 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
         speech: SpeechConfig { provider: SpeechProvider::Google, google_url: None },
         keys: KeysConfig::default(),
         ocr: OcrConfig { languages: vec!["eng".into(), "ara".into()], scale: 2 },
-        anki: AnkiConfig { enabled: false, url: "http://127.0.0.1:8765".into(), deck: "pock".into() },
+        anki: AnkiConfig { enabled: false, url: "http://127.0.0.1:8765".into(), deck: "pock".into(), key: None },
     }
 }
 
@@ -330,6 +332,7 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
             }
             config.anki.url = url;
         }
+        config.anki.key = a.key.filter(|k| !k.is_empty());
         if let Some(deck) = a.deck {
             if deck.trim().is_empty() {
                 return Err(invalid("anki.deck must not be empty"));
@@ -470,7 +473,8 @@ mod tests {
     #[test]
     fn anki_defaults_and_parse() {
         let d = defaults(None).anki;
-        assert_eq!(d, AnkiConfig { enabled: false, url: "http://127.0.0.1:8765".into(), deck: "pock".into() });
+        assert_eq!(d, AnkiConfig { enabled: false, url: "http://127.0.0.1:8765".into(), deck: "pock".into(), key: None });
+        assert_eq!(parse("[anki]\nkey = \"secret\"\n", None).unwrap().anki.key.as_deref(), Some("secret"));
         let c = parse("[anki]\nenabled = true\ndeck = \"Words\"\n", None).unwrap().anki;
         assert!(c.enabled);
         assert_eq!(c.deck, "Words");

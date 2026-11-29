@@ -237,7 +237,7 @@ Formats:
 
 ## Anki
 
-pock can turn the words you star into Anki flashcards. It talks to the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on, so the Anki desktop app needs that add-on installed. Turn it on in the config:
+pock can turn the words you star into Anki flashcards. It talks to the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) addon, so the Anki desktop app needs that addon installed (Tools, Add-ons, Get Add-ons, code `2055492159`). Turn it on in the config:
 
 ```toml
 [anki]
@@ -246,7 +246,9 @@ url = "http://127.0.0.1:8765"
 deck = "pock"
 ```
 
-Star a word in the popup with `f`. If Anki is open, the word becomes a card at once and the popup says `Starred, sent to Anki`. If Anki is closed, the star still counts and the word waits; it goes the next time a star reaches Anki, or when you run:
+If you gave AnkiConnect an API key, add it as `key = "..."` in the same section.
+
+Star a word in the popup with `f`. If Anki is open, the word becomes a card at once and the popup says `Starred, sent to Anki`. If Anki is closed, the star still counts and the word waits; it goes the next time a star reaches Anki (up to 10 waiting words go with each star, the one you just starred first), or when you run:
 
 ```sh
 pock anki sync

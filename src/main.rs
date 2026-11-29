@@ -100,27 +100,27 @@ fn run_anki(command: AnkiCommand, out: &mut dyn Write) -> Result<(), AppError> {
     let anki = pock::anki::Anki::new(&config.anki, timeout);
     let waiting = store.pending_anki()?.len();
     match command {
-        AnkiCommand::Status => {
-            if anki.reachable() {
-                writeln!(out, "Anki is open; {} waiting", words(waiting))?;
-            } else {
-                writeln!(out, "Anki is not reachable at {}; {} waiting", anki.url(), words(waiting))?;
-            }
-        }
+        AnkiCommand::Status => match anki.check() {
+            Ok(()) => writeln!(out, "Anki is open; {} waiting", words(waiting))?,
+            Err(pock::anki::AnkiError::Unreachable(_)) => writeln!(out, "Anki is not reachable at {}; {} waiting", anki.url(), words(waiting))?,
+            Err(e) => writeln!(out, "Anki answered with an error: {e}; {} waiting", words(waiting))?,
+        },
         AnkiCommand::Sync => {
             if waiting == 0 {
                 writeln!(out, "nothing to send")?;
                 return Ok(());
             }
-            let url = config.speech.google_url.clone().unwrap_or_else(|| pock::speech::TTS_URL.to_string());
-            let sound = |t: &pock::model::Translation| pock::speech::fetch_google(&url, &t.source_text, &t.source_lang, timeout).ok();
-            let report = pock::anki::sync(&anki, &store, &sound, now());
-            if report.unreachable {
+            let sound = pock::anki::pronunciation(&config.speech, timeout);
+            let report = pock::anki::sync(&anki, &store, &sound, now(), None, None);
+            if report.unreachable && report.sent + report.already == 0 {
                 return Err(AppError::Input(format!("Anki is not reachable at {}; {} waiting", anki.url(), words(store.pending_anki()?.len()))));
             }
             writeln!(out, "sent {}, already in Anki {}, failed {}", report.sent, report.already, report.failed.len())?;
             for (word, why) in &report.failed {
                 writeln!(out, "{word}: {why}")?;
+            }
+            if report.unreachable {
+                writeln!(out, "Anki stopped answering; {} still waiting", words(store.pending_anki()?.len()))?;
             }
         }
     }
