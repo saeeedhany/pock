@@ -1,0 +1,423 @@
+pub mod search;
+
+use std::path::Path;
+
+use rusqlite::{Connection, OptionalExtension, Row, params, params_from_iter, types::Value as SqlValue};
+use serde::{Deserialize, Serialize};
+
+use crate::model::Translation;
+
+pub use search::{fts_query, normalize};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Origin {
+    Popup,
+    Ocr,
+    Cli,
+}
+
+impl Origin {
+    fn as_str(self) -> &'static str {
+        match self {
+            Origin::Popup => "popup",
+            Origin::Ocr => "ocr",
+            Origin::Cli => "cli",
+        }
+    }
+
+    fn from_str(s: &str) -> Origin {
+        match s {
+            "popup" => Origin::Popup,
+            "ocr" => Origin::Ocr,
+            _ => Origin::Cli,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Entry {
+    pub id: i64,
+    pub starred: bool,
+    pub origin: Origin,
+    pub first_used: i64,
+    pub last_used: i64,
+    pub use_count: i64,
+    #[serde(flatten)]
+    pub translation: Translation,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct Query {
+    pub text: Option<String>,
+    pub from: Option<String>,
+    pub to: Option<String>,
+    pub starred_only: bool,
+    pub since: Option<i64>,
+    pub until: Option<i64>,
+    pub limit: Option<usize>,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum HistoryError {
+    #[error("history database: {0}")]
+    Sql(#[from] rusqlite::Error),
+    #[error("history database: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("history database: stored entry is corrupt: {0}")]
+    Json(#[from] serde_json::Error),
+    #[error("history database was created by a newer pock (schema {0})")]
+    NewerSchema(i64),
+}
+
+const SCHEMA_VERSION: i64 = 1;
+
+const SCHEMA: &str = "
+CREATE TABLE entries (
+    id INTEGER PRIMARY KEY,
+    source_text TEXT NOT NULL,
+    source_lang TEXT NOT NULL,
+    target_lang TEXT NOT NULL,
+    translation TEXT NOT NULL,
+    engine TEXT NOT NULL,
+    extra TEXT NOT NULL,
+    source_norm TEXT NOT NULL,
+    translation_norm TEXT NOT NULL,
+    starred INTEGER NOT NULL DEFAULT 0,
+    origin TEXT NOT NULL,
+    first_used INTEGER NOT NULL,
+    last_used INTEGER NOT NULL,
+    use_count INTEGER NOT NULL DEFAULT 1,
+    UNIQUE (source_text, source_lang, target_lang)
+);
+CREATE INDEX entries_last_used ON entries (last_used);
+CREATE VIRTUAL TABLE entries_fts USING fts5 (
+    source_norm, translation_norm,
+    content = 'entries', content_rowid = 'id',
+    tokenize = 'unicode61 remove_diacritics 2'
+);
+CREATE TRIGGER entries_ai AFTER INSERT ON entries BEGIN
+    INSERT INTO entries_fts (rowid, source_norm, translation_norm) VALUES (new.id, new.source_norm, new.translation_norm);
+END;
+CREATE TRIGGER entries_ad AFTER DELETE ON entries BEGIN
+    INSERT INTO entries_fts (entries_fts, rowid, source_norm, translation_norm) VALUES ('delete', old.id, old.source_norm, old.translation_norm);
+END;
+CREATE TRIGGER entries_au AFTER UPDATE ON entries BEGIN
+    INSERT INTO entries_fts (entries_fts, rowid, source_norm, translation_norm) VALUES ('delete', old.id, old.source_norm, old.translation_norm);
+    INSERT INTO entries_fts (rowid, source_norm, translation_norm) VALUES (new.id, new.source_norm, new.translation_norm);
+END;
+";
+
+const COLUMNS: &str = "e.id, e.starred, e.origin, e.first_used, e.last_used, e.use_count, e.extra";
+
+pub struct Store {
+    conn: Connection,
+}
+
+impl Store {
+    pub fn open(path: &Path) -> Result<Store, HistoryError> {
+        if let Some(dir) = path.parent() {
+            std::fs::create_dir_all(dir)?;
+        }
+        let conn = Connection::open(path)?;
+        conn.pragma_update(None, "journal_mode", "WAL")?;
+        Store::init(conn)
+    }
+
+    pub fn open_in_memory() -> Result<Store, HistoryError> {
+        Store::init(Connection::open_in_memory()?)
+    }
+
+    fn init(conn: Connection) -> Result<Store, HistoryError> {
+        conn.busy_timeout(std::time::Duration::from_secs(2))?;
+        let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
+        if version > SCHEMA_VERSION {
+            return Err(HistoryError::NewerSchema(version));
+        }
+        if version == 0 {
+            conn.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
+        }
+        Ok(Store { conn })
+    }
+
+    pub fn record(&self, t: &Translation, origin: Origin, now: i64) -> Result<i64, HistoryError> {
+        let extra = serde_json::to_string(t)?;
+        let id = self.conn.query_row(
+            "INSERT INTO entries (source_text, source_lang, target_lang, translation, engine, extra, source_norm, translation_norm, origin, first_used, last_used)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?10)
+             ON CONFLICT (source_text, source_lang, target_lang) DO UPDATE SET
+                 translation = excluded.translation, engine = excluded.engine, extra = excluded.extra,
+                 translation_norm = excluded.translation_norm, last_used = excluded.last_used,
+                 use_count = entries.use_count + 1
+             RETURNING id",
+            params![
+                t.source_text,
+                t.source_lang,
+                t.target_lang,
+                t.text,
+                t.engine,
+                extra,
+                normalize(&t.source_text),
+                normalize(&t.text),
+                origin.as_str(),
+                now
+            ],
+            |r| r.get(0),
+        )?;
+        Ok(id)
+    }
+
+    fn entry(row: &Row) -> rusqlite::Result<(Entry, String)> {
+        let origin: String = row.get(2)?;
+        Ok((
+            Entry {
+                id: row.get(0)?,
+                starred: row.get(1)?,
+                origin: Origin::from_str(&origin),
+                first_used: row.get(3)?,
+                last_used: row.get(4)?,
+                use_count: row.get(5)?,
+                translation: Translation::default(),
+            },
+            row.get(6)?,
+        ))
+    }
+
+    fn finish((mut entry, extra): (Entry, String)) -> Result<Entry, HistoryError> {
+        entry.translation = serde_json::from_str(&extra)?;
+        Ok(entry)
+    }
+
+    pub fn find_exact(&self, source_text: &str, source_lang: &str, target_lang: &str) -> Result<Option<Entry>, HistoryError> {
+        self.conn
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM entries e WHERE source_text = ?1 AND source_lang = ?2 AND target_lang = ?3"),
+                params![source_text, source_lang, target_lang],
+                Store::entry,
+            )
+            .optional()?
+            .map(Store::finish)
+            .transpose()
+    }
+
+    pub fn get(&self, id: i64) -> Result<Option<Entry>, HistoryError> {
+        self.conn
+            .query_row(&format!("SELECT {COLUMNS} FROM entries e WHERE id = ?1"), params![id], Store::entry)
+            .optional()?
+            .map(Store::finish)
+            .transpose()
+    }
+
+    pub fn search(&self, q: &Query) -> Result<Vec<Entry>, HistoryError> {
+        let mut sql = String::new();
+        let mut args: Vec<SqlValue> = Vec::new();
+        let fts = q.text.as_deref().and_then(fts_query);
+        match &fts {
+            Some(m) => {
+                sql.push_str(&format!(
+                    "SELECT {COLUMNS} FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid WHERE entries_fts MATCH ?"
+                ));
+                args.push(SqlValue::Text(m.clone()));
+            }
+            None => sql.push_str(&format!("SELECT {COLUMNS} FROM entries e WHERE 1 = 1")),
+        }
+        if q.starred_only {
+            sql.push_str(" AND e.starred = 1");
+        }
+        if let Some(from) = &q.from {
+            sql.push_str(" AND e.source_lang = ?");
+            args.push(SqlValue::Text(from.clone()));
+        }
+        if let Some(to) = &q.to {
+            sql.push_str(" AND e.target_lang = ?");
+            args.push(SqlValue::Text(to.clone()));
+        }
+        if let Some(since) = q.since {
+            sql.push_str(" AND e.last_used >= ?");
+            args.push(SqlValue::Integer(since));
+        }
+        if let Some(until) = q.until {
+            sql.push_str(" AND e.last_used <= ?");
+            args.push(SqlValue::Integer(until));
+        }
+        sql.push_str(if fts.is_some() { " ORDER BY bm25(entries_fts), e.last_used DESC" } else { " ORDER BY e.last_used DESC" });
+        if let Some(limit) = q.limit {
+            sql.push_str(" LIMIT ?");
+            args.push(SqlValue::Integer(limit as i64));
+        }
+        let mut stmt = self.conn.prepare(&sql)?;
+        let rows = stmt.query_map(params_from_iter(args), Store::entry)?;
+        rows.map(|r| Store::finish(r?)).collect()
+    }
+
+    pub fn set_starred(&self, id: i64, starred: bool) -> Result<bool, HistoryError> {
+        Ok(self.conn.execute("UPDATE entries SET starred = ?1 WHERE id = ?2", params![starred, id])? > 0)
+    }
+
+    pub fn delete(&self, id: i64) -> Result<bool, HistoryError> {
+        Ok(self.conn.execute("DELETE FROM entries WHERE id = ?1", params![id])? > 0)
+    }
+
+    pub fn count(&self) -> Result<usize, HistoryError> {
+        Ok(self.conn.query_row("SELECT COUNT(*) FROM entries", [], |r| r.get::<_, i64>(0))? as usize)
+    }
+
+    pub fn clear(&self) -> Result<usize, HistoryError> {
+        Ok(self.conn.execute("DELETE FROM entries", [])?)
+    }
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Translation;
+
+    fn tr(src: &str, text: &str, sl: &str, tl: &str) -> Translation {
+        Translation {
+            source_text: src.into(),
+            text: text.into(),
+            source_lang: sl.into(),
+            target_lang: tl.into(),
+            engine: "google".into(),
+            ..Default::default()
+        }
+    }
+
+    fn store() -> Store {
+        Store::open_in_memory().unwrap()
+    }
+
+    fn text_query(q: &str) -> Query {
+        Query { text: Some(q.into()), ..Default::default() }
+    }
+
+    #[test]
+    fn record_and_get() {
+        let s = store();
+        let mut t = tr("run", "يجري", "en", "ar");
+        t.alternatives = vec!["ركض".into()];
+        let id = s.record(&t, Origin::Cli, 100).unwrap();
+        let e = s.get(id).unwrap().unwrap();
+        assert_eq!(e.translation, t);
+        assert_eq!(e.origin, Origin::Cli);
+        assert_eq!((e.use_count, e.first_used, e.last_used, e.starred), (1, 100, 100, false));
+    }
+
+    #[test]
+    fn dedupes_same_pair() {
+        let s = store();
+        let a = s.record(&tr("run", "يجري", "en", "ar"), Origin::Cli, 100).unwrap();
+        s.set_starred(a, true).unwrap();
+        let b = s.record(&tr("run", "ركض", "en", "ar"), Origin::Popup, 200).unwrap();
+        let e = s.get(b).unwrap().unwrap();
+        assert_eq!(a, b);
+        assert_eq!(s.count().unwrap(), 1);
+        assert_eq!((e.use_count, e.first_used, e.last_used, e.starred), (2, 100, 200, true));
+        assert_eq!(e.translation.text, "ركض");
+        assert_eq!(s.search(&text_query("ركض")).unwrap().len(), 1);
+        assert_eq!(s.search(&text_query("يجري")).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn other_target_is_separate() {
+        let s = store();
+        s.record(&tr("run", "يجري", "en", "ar"), Origin::Cli, 1).unwrap();
+        s.record(&tr("run", "courir", "en", "fr"), Origin::Cli, 2).unwrap();
+        assert_eq!(s.count().unwrap(), 2);
+    }
+
+    #[test]
+    fn find_exact_matches_key() {
+        let s = store();
+        s.record(&tr("run", "يجري", "en", "ar"), Origin::Cli, 1).unwrap();
+        assert!(s.find_exact("run", "en", "ar").unwrap().is_some());
+        assert!(s.find_exact("run", "en", "fr").unwrap().is_none());
+    }
+
+    #[test]
+    fn prefix_search() {
+        let s = store();
+        s.record(&tr("running shoes", "حذاء جري", "en", "ar"), Origin::Cli, 1).unwrap();
+        assert_eq!(s.search(&text_query("run")).unwrap().len(), 1);
+        assert_eq!(s.search(&text_query("RUN sho")).unwrap().len(), 1);
+        assert_eq!(s.search(&text_query("walk")).unwrap().len(), 0);
+    }
+
+    #[test]
+    fn arabic_search_ignores_marks() {
+        let s = store();
+        s.record(&tr("Ahmed runs", "أَحْمَد يَرْكُضُ", "en", "ar"), Origin::Cli, 1).unwrap();
+        for q in ["احمد", "يركض", "أحمد", "يـركـض", "إحمد"] {
+            assert_eq!(s.search(&text_query(q)).unwrap().len(), 1, "{q}");
+        }
+    }
+
+    #[test]
+    fn syntax_never_errors() {
+        let s = store();
+        s.record(&tr("run", "يجري", "en", "ar"), Origin::Cli, 1).unwrap();
+        for q in ["\"", "*", "a OR", "-x", "(", "col:val", "NEAR(a b)", "AND", "''", "^", "{x}", "run*"] {
+            s.search(&text_query(q)).unwrap();
+        }
+    }
+
+    #[test]
+    fn filters() {
+        let s = store();
+        let a = s.record(&tr("one", "واحد", "en", "ar"), Origin::Cli, 1).unwrap();
+        s.record(&tr("two", "اثنان", "en", "ar"), Origin::Cli, 2).unwrap();
+        s.record(&tr("ثلاثة", "three", "ar", "en"), Origin::Cli, 3).unwrap();
+        s.set_starred(a, true).unwrap();
+        assert_eq!(s.search(&Query { starred_only: true, ..Default::default() }).unwrap().len(), 1);
+        assert_eq!(s.search(&Query { from: Some("ar".into()), ..Default::default() }).unwrap().len(), 1);
+        assert_eq!(s.search(&Query { to: Some("ar".into()), ..Default::default() }).unwrap().len(), 2);
+        assert_eq!(s.search(&Query { since: Some(2), ..Default::default() }).unwrap().len(), 2);
+        assert_eq!(s.search(&Query { until: Some(2), ..Default::default() }).unwrap().len(), 2);
+        assert_eq!(s.search(&Query { limit: Some(1), ..Default::default() }).unwrap().len(), 1);
+    }
+
+    #[test]
+    fn recent_first() {
+        let s = store();
+        s.record(&tr("a", "x", "en", "ar"), Origin::Cli, 1).unwrap();
+        s.record(&tr("b", "x", "en", "ar"), Origin::Cli, 3).unwrap();
+        s.record(&tr("c", "x", "en", "ar"), Origin::Cli, 2).unwrap();
+        let times: Vec<i64> = s.search(&Query::default()).unwrap().iter().map(|e| e.last_used).collect();
+        assert_eq!(times, vec![3, 2, 1]);
+    }
+
+    #[test]
+    fn missing_ids() {
+        let s = store();
+        assert!(!s.delete(999).unwrap());
+        assert!(!s.set_starred(999, true).unwrap());
+        assert!(s.get(999).unwrap().is_none());
+    }
+
+    #[test]
+    fn delete_removes_from_search() {
+        let s = store();
+        let id = s.record(&tr("run", "يجري", "en", "ar"), Origin::Cli, 1).unwrap();
+        assert!(s.delete(id).unwrap());
+        assert!(s.search(&text_query("run")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn clear_counts() {
+        let s = store();
+        s.record(&tr("run", "يجري", "en", "ar"), Origin::Cli, 1).unwrap();
+        s.record(&tr("walk", "يمشي", "en", "ar"), Origin::Cli, 2).unwrap();
+        assert_eq!(s.clear().unwrap(), 2);
+        assert_eq!(s.count().unwrap(), 0);
+        assert!(s.search(&text_query("run")).unwrap().is_empty());
+    }
+
+    #[test]
+    fn persists_and_creates_dir() {
+        let d = tempfile::tempdir().unwrap();
+        let p = d.path().join("a/b/history.db");
+        Store::open(&p).unwrap().record(&tr("x", "y", "en", "ar"), Origin::Cli, 1).unwrap();
+        assert_eq!(Store::open(&p).unwrap().count().unwrap(), 1);
+    }
+}
