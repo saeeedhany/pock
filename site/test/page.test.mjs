@@ -52,7 +52,7 @@ test("no horizontal scroll on desktop and phone", async () => {
 test("every section is there", async () => {
   const { context, page } = await open();
   const ids = await page.$$eval("main > section", (s) => s.map((e) => e.id));
-  assert.deepEqual(ids, ["top", "translate", "follow", "ocr", "keys", "cli", "history", "themes", "install"]);
+  assert.deepEqual(ids, ["top", "translate", "follow", "ocr", "keys", "cli", "themes", "install"]);
   await context.close();
 });
 
@@ -141,11 +141,13 @@ test("with javascript the clips use the page's own buttons", async () => {
   await context.close();
 });
 
-test("every menu link is on screen on a phone", async () => {
-  const { context, page } = await open({ viewport: { width: 390, height: 844 } });
-  const boxes = await page.$$eval(".bar nav a", (as) => as.map((a) => { const r = a.getBoundingClientRect(); return [a.textContent, r.left, r.right]; }));
-  for (const [name, left, right] of boxes) assert.ok(left >= 0 && right <= 390, `${name} at ${left}..${right}`);
-  await context.close();
+test("the bar holds only pock and github", async () => {
+  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
+    const { context, page } = await open({ viewport });
+    const links = await page.$$eval(".bar a", (as) => as.map((a) => [a.textContent.trim(), a.offsetParent !== null]));
+    assert.deepEqual(links, [["pock", true], ["github", true]], `${viewport.width}`);
+    await context.close();
+  }
 });
 
 test("every clip can be opened full screen", async () => {
@@ -153,8 +155,81 @@ test("every clip can be opened full screen", async () => {
   const names = await page.$$eval("figure button.full", (bs) => bs.map((b) => b.getAttribute("aria-label")));
   assert.equal(names.length, 8, `full screen buttons: ${names}`);
   assert.equal(new Set(names).size, 8, `labels must be distinct: ${names}`);
-  await page.click("#history figure button.full");
+  await page.click("#history button.full");
   await page.waitForTimeout(500);
-  assert.equal(await page.evaluate(() => document.fullscreenElement?.closest("section")?.id), "history");
+  assert.equal(await page.evaluate(() => document.fullscreenElement?.closest("figure")?.id), "history");
+  await context.close();
+});
+
+const box = (page, sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top + scrollY, b: r.bottom + scrollY, w: r.width }; });
+
+test("rows sit side by side on a desktop and stack on a phone", async () => {
+  for (const id of ["top", "translate", "follow", "keys"]) {
+    const wide = await open();
+    const t = await box(wide.page, `#${id} .side`);
+    const f = await box(wide.page, `#${id} figure`);
+    assert.ok(t.r <= f.l || f.r <= t.l, `${id}: text ${t.l}..${t.r} and clip ${f.l}..${f.r} overlap sideways`);
+    assert.ok(t.t < f.b && f.t < t.b, `${id}: text and clip do not share a line`);
+    await wide.context.close();
+    const narrow = await open({ viewport: { width: 390, height: 844 } });
+    const nt = await box(narrow.page, `#${id} .side`);
+    const nf = await box(narrow.page, `#${id} figure`);
+    assert.ok(nf.t >= nt.b - 1, `${id}: on a phone the clip comes after the text`);
+    await narrow.context.close();
+  }
+});
+
+test("follow puts its clip first", async () => {
+  const { context, page } = await open();
+  assert.ok((await box(page, "#follow figure")).l < (await box(page, "#follow .side")).l);
+  await context.close();
+});
+
+test("wide sections show the clip at full width", async () => {
+  const { context, page } = await open();
+  for (const id of ["ocr", "themes"]) {
+    const s = await box(page, `#${id}`);
+    const f = await box(page, `#${id} figure`);
+    assert.ok(f.w >= s.w * 0.95, `${id}: clip ${f.w} of ${s.w}`);
+  }
+  await context.close();
+});
+
+test("the terminal shows two clips side by side", async () => {
+  const { context, page } = await open();
+  const figs = await page.$$eval("#cli figure", (fs) => fs.map((f) => { const r = f.getBoundingClientRect(); return [r.left, r.right, Math.round(r.top)]; }));
+  assert.equal(figs.length, 2);
+  assert.ok(figs[0][1] <= figs[1][0], `${figs}`);
+  assert.ok(Math.abs(figs[0][2] - figs[1][2]) < 4, `${figs}`);
+  assert.equal(await page.$eval("#cli figure:nth-of-type(2)", (f) => f.id), "history");
+  await context.close();
+});
+
+test("the keys are keycaps", async () => {
+  const { context, page } = await open();
+  const caps = await page.$$eval("#keys .cap kbd", (ks) => ks.map((k) => k.textContent.trim()));
+  assert.equal(caps.length, 12, `${caps}`);
+  assert.ok(caps.includes("f") && caps.includes("e"), `${caps}`);
+  await context.close();
+});
+
+test("install puts steps beside the config", async () => {
+  const { context, page } = await open();
+  const steps = await box(page, "#install .steps");
+  const config = await box(page, "#install .config");
+  assert.ok(steps.r <= config.l, `${steps.r} ${config.l}`);
+  await context.close();
+});
+
+test("the footer credits saeed", async () => {
+  const { context, page } = await open();
+  assert.match(await page.textContent("footer"), /built by saeed/);
+  assert.equal(await page.$eval("footer a[href='https://saeed.cool']", (a) => a.textContent.trim()), "saeed");
+  await context.close();
+});
+
+test("the hero has no popup copy", async () => {
+  const { context, page } = await open();
+  assert.equal(await page.$$eval(".popup", (p) => p.length), 0);
   await context.close();
 });
