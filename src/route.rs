@@ -38,7 +38,16 @@ fn same_language_message(code: &str) -> String {
 
 pub fn saved(store: &crate::history::Store, text: &str, source: Option<&str>, explicit_target: Option<&str>, langs: &Languages) -> Option<Translation> {
     let target = pick_target(text, source, explicit_target, langs);
-    let mut t = store.find_saved(text, source, &target).ok()??.translation;
+    let usable = |e: &crate::history::Entry| explicit_target.is_some() || e.translation.source_lang != e.translation.target_lang;
+    let mut found = store.find_saved(text, source, &target).ok().flatten().filter(usable);
+    if found.is_none()
+        && explicit_target.is_none()
+        && target == langs.primary
+        && let Some(secondary) = &langs.secondary
+    {
+        found = store.find_saved(text, Some(source.unwrap_or(&langs.primary)), secondary).ok().flatten().filter(usable);
+    }
+    let mut t = found?.translation;
     t.saved = true;
     Some(t)
 }
@@ -126,6 +135,39 @@ mod tests {
         assert_eq!((plain.target_lang.as_str(), plain.saved), ("ar", true));
         assert_eq!(saved(&store, "hello", None, Some("fr"), &ar_en()).unwrap().target_lang, "fr");
         assert!(saved(&store, "goodbye", None, None, &ar_en()).is_none());
+    }
+
+    fn record(store: &crate::history::Store, text: &str, out: &str, sl: &str, tl: &str, now: i64) {
+        let t = Translation { source_text: text.into(), text: out.into(), source_lang: sl.into(), target_lang: tl.into(), engine: "google".into(), ..Default::default() };
+        store.record(&t, crate::history::Origin::Cli, now).unwrap();
+    }
+
+    fn en_ar() -> Languages {
+        Languages { primary: "en".into(), secondary: Some("ar".into()) }
+    }
+
+    #[test]
+    fn saved_echo_is_never_served() {
+        let store = crate::history::Store::open_in_memory().unwrap();
+        record(&store, "Hotel", "Hotel", "en", "en", 10);
+        assert!(saved(&store, "Hotel", None, None, &english_only()).is_none());
+        assert!(saved(&store, "Hotel", None, None, &en_ar()).is_none());
+        record(&store, "Hotel", "فندق", "en", "ar", 20);
+        assert_eq!(saved(&store, "Hotel", None, None, &en_ar()).unwrap().text, "فندق");
+    }
+
+    #[test]
+    fn undetectable_primary_word_is_found_under_the_secondary() {
+        let store = crate::history::Store::open_in_memory().unwrap();
+        record(&store, "Taxi", "تاكسي", "en", "ar", 10);
+        assert_eq!(saved(&store, "Taxi", None, None, &en_ar()).unwrap().target_lang, "ar");
+    }
+
+    #[test]
+    fn explicit_target_may_serve_a_same_language_row() {
+        let store = crate::history::Store::open_in_memory().unwrap();
+        record(&store, "Hotel", "Hotel", "en", "en", 10);
+        assert!(saved(&store, "Hotel", None, Some("en"), &en_ar()).is_some());
     }
 
     fn english_only() -> Languages {

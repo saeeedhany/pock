@@ -103,15 +103,26 @@ pub fn parse(body: &str, source_text: &str, source: &str, target: &str) -> Resul
         Some(code) => return Err(EngineError::Http(code)),
         None => return Err(EngineError::BadResponse("missing status".to_string())),
     }
-    let matches = root.get("matches").and_then(Value::as_array).into_iter().flatten();
+    let query = source_text.trim().to_lowercase();
+    let same_segment = |m: &&Value| {
+        m.get("segment").and_then(Value::as_str).is_some_and(|s| s.trim().to_lowercase() == query)
+            || m.get("match").and_then(Value::as_f64).is_some_and(|score| score >= 0.95)
+    };
+    let matches = root.get("matches").and_then(Value::as_array).into_iter().flatten().filter(same_segment);
     let candidates = std::iter::once(raw).chain(matches.filter_map(|m| m.get("translation").and_then(Value::as_str)));
-    let answers: Vec<String> = candidates.map(strip_markup).filter(|t| translated(t, source_text, source, target)).collect();
-    let Some(text) = answers.iter().find(|t| !adds_marks(t, source_text)).or(answers.first()).cloned() else {
+    let answers: Vec<String> = candidates.map(strip_markup).filter(|t| !t.trim().is_empty()).collect();
+    let real = |t: &&String| translated(t, source_text, source, target);
+    let best = answers.iter().filter(real).find(|t| !adds_marks(t, source_text));
+    let Some(text) = best.or_else(|| answers.iter().find(real)).or(answers.first()).cloned() else {
         return Err(EngineError::BadResponse("empty translation".to_string()));
     };
     let source_lang = if source == AUTODETECT {
         let found = root.get("responseData").and_then(|d| d.get("detectedLanguage")).and_then(Value::as_str);
-        found.map_or("auto".to_string(), |f| lang::normalize(f).map_or(f.to_string(), str::to_string))
+        found
+            .and_then(lang::normalize)
+            .map(str::to_string)
+            .or_else(|| lang::detect(source_text))
+            .unwrap_or_else(|| "en".to_string())
     } else {
         source.to_string()
     };
@@ -241,7 +252,7 @@ mod tests {
     fn answers_adding_digits_or_symbols_are_skipped() {
         let t = parse(include_str!("../../tests/fixtures/mymemory_short_word.json"), "one", "en", "ar").unwrap();
         assert_eq!(t.text, "واحد");
-        let body = r#"{"responseData":{"translatedText":"2"},"responseStatus":200,"matches":[{"translation":"2"},{"translation":"اثنان"}]}"#;
+        let body = r#"{"responseData":{"translatedText":"2"},"responseStatus":200,"matches":[{"segment":"two","translation":"2"},{"segment":"two","translation":"اثنان"}]}"#;
         assert_eq!(parse(body, "two", "en", "ar").unwrap().text, "اثنان");
     }
 
@@ -274,13 +285,33 @@ mod tests {
     fn detected_language_becomes_the_source() {
         let body = r#"{"responseData":{"translatedText":"Good night","detectedLanguage":"fr"},"responseStatus":200,"matches":[]}"#;
         assert_eq!(parse(body, "bonne nuit", AUTODETECT, "en").unwrap().source_lang, "fr");
-        let without = r#"{"responseData":{"translatedText":"Good night"},"responseStatus":200,"matches":[]}"#;
-        assert_eq!(parse(without, "bonne nuit", AUTODETECT, "en").unwrap().source_lang, "auto");
+    }
+
+    #[test]
+    fn fuzzy_matches_for_other_sentences_are_ignored() {
+        let body = r#"{"responseData":{"translatedText":"Paris"},"responseStatus":200,"matches":[{"segment":"Paris","translation":"Paris","match":1},{"segment":"Paris is the capital","translation":"Paris ist die Hauptstadt","match":0.85}]}"#;
+        assert_eq!(parse(body, "Paris", "en", "de").unwrap().text, "Paris");
+        let body = r#"{"responseData":{"translatedText":"Kapitel 3"},"responseStatus":200,"matches":[{"segment":"chapter three","translation":"Kapitel 3","match":1},{"segment":"chapter","translation":"Kapitel","match":0.8}]}"#;
+        assert_eq!(parse(body, "chapter three", "en", "de").unwrap().text, "Kapitel 3");
+    }
+
+    #[test]
+    fn a_word_spelled_the_same_is_a_fine_answer() {
+        let body = r#"{"responseData":{"translatedText":"Hotel"},"responseStatus":200,"matches":[{"segment":"hotel","translation":"Hotel","match":1}]}"#;
+        assert_eq!(parse(body, "hotel", "en", "de").unwrap().text, "Hotel");
+    }
+
+    #[test]
+    fn missing_detection_never_reports_auto() {
+        let body = r#"{"responseData":{"translatedText":"Good night"},"responseStatus":200,"matches":[]}"#;
+        let t = parse(body, "bonne nuit", AUTODETECT, "en").unwrap();
+        assert_ne!(t.source_lang, "auto");
+        assert_ne!(t.source_lang, AUTODETECT);
     }
 
     #[test]
     fn untranslated_echo_is_skipped() {
-        let body = r#"{"responseData":{"translatedText":"good night"},"responseStatus":200,"matches":[{"translation":"good night"},{"translation":"gute Nacht"}]}"#;
+        let body = r#"{"responseData":{"translatedText":"good night"},"responseStatus":200,"matches":[{"segment":"good night","translation":"good night"},{"segment":"good night","translation":"gute Nacht"}]}"#;
         assert_eq!(parse(body, "good night", "en", "de").unwrap().text, "gute Nacht");
     }
 

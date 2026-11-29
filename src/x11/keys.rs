@@ -217,8 +217,13 @@ impl Bindings {
         for (name, key) in keys.entries() {
             let sym = key_name_to_keysym(key).ok_or_else(|| format!("unknown key \"{key}\" for keys.{name}"))?;
             if let Some(other) = owner.get(&sym) {
-                if name == "edit" && keys.edit == defaults.edit {
-                    warnings.push(format!("keys.edit is off because keys.{other} uses \"{key}\"; set keys.edit to another key"));
+                let yields = match name {
+                    "edit" => keys.edit == defaults.edit,
+                    "star" => keys.star == defaults.star,
+                    _ => false,
+                };
+                if yields {
+                    warnings.push(format!("keys.{name} is off because keys.{other} uses \"{key}\"; set keys.{name} to another key"));
                     continue;
                 }
                 return Err(format!("keys.{other} and keys.{name} both use \"{key}\""));
@@ -409,6 +414,20 @@ mod tests {
         let b = Bindings::from_config(&k).unwrap();
         assert_eq!(b.popup_chord(), Some((0x74, MOD_SUPER | MOD_SHIFT)));
         assert_eq!(b.ocr_chord(), None);
+    }
+
+    #[test]
+    fn default_star_key_yields_with_a_warning() {
+        let mut k = config::defaults(None).keys;
+        k.copy = "f".into();
+        let b = Bindings::from_config(&k).unwrap();
+        assert_eq!(b.action(0x66), Some(Action::Copy));
+        assert!(b.warnings().iter().any(|w| w.contains("keys.star") && w.contains("keys.copy")), "{:?}", b.warnings());
+        let mut k = config::defaults(None).keys;
+        k.copy = "f".into();
+        k.star = "F".into();
+        let b = Bindings::from_config(&k).unwrap();
+        assert_eq!((b.action(0x66), b.action(0x46)), (Some(Action::Copy), Some(Action::Star)));
     }
 
     #[test]
