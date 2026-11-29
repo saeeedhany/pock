@@ -132,9 +132,7 @@ fn run_speak(args: SpeakArgs) -> Result<(), AppError> {
         None => config.speech.provider,
     };
     let speaker = pock::speech::Speaker::new(provider, Duration::from_millis(config.engines.timeout_ms));
-    speaker.speak(text, &lang).map_err(|e| AppError::Input(e.to_string()))?;
-    speaker.wait();
-    Ok(())
+    speaker.speak_blocking(text, &lang).map_err(|e| AppError::Input(e.to_string()))
 }
 
 fn run_translate(args: TranslateArgs, out: &mut dyn Write) -> Result<(), AppError> {

@@ -110,18 +110,16 @@ impl Speaker {
                 let timeout = self.timeout;
                 let on_error = self.on_error.clone();
                 std::thread::spawn(move || {
-                    let result = play_google(&state, generation, &chunks, &lang, timeout);
-                    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
-                    if s.generation == generation {
-                        s.playing = false;
-                        s.player = None;
-                    }
-                    drop(s);
-                    if let Err(e) = result {
+                    if let Err(e) = play_google(&state, generation, &chunks, &lang, timeout) {
                         match &on_error {
                             Some(handler) => handler(e),
                             None => eprintln!("pock: {e}"),
                         }
+                    }
+                    let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                    if s.generation == generation {
+                        s.playing = false;
+                        s.player = None;
                     }
                 });
                 Ok(())
@@ -187,6 +185,18 @@ impl Speaker {
         self.state.lock().unwrap_or_else(|e| e.into_inner()).playing
     }
 
+    pub fn speak_blocking(mut self, text: &str, lang: &str) -> Result<(), SpeechError> {
+        let failure = Arc::new(Mutex::new(None));
+        let slot = failure.clone();
+        self.on_error(move |e| *slot.lock().unwrap_or_else(|p| p.into_inner()) = Some(e));
+        self.speak(text, lang)?;
+        self.wait();
+        match failure.lock().unwrap_or_else(|p| p.into_inner()).take() {
+            Some(e) => Err(e),
+            None => Ok(()),
+        }
+    }
+
     pub fn wait(&self) {
         while self.is_playing() {
             std::thread::sleep(Duration::from_millis(20));
@@ -230,6 +240,12 @@ fn play_google(state: &Mutex<State>, generation: u64, chunks: &[String], lang: &
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speak_blocking_reports_a_failed_download() {
+        let speaker = Speaker::new(SpeechProvider::Google, Duration::from_millis(1));
+        assert!(matches!(speaker.speak_blocking("hello", "en"), Err(SpeechError::Network(_))));
+    }
 
     #[test]
     fn chunks_fit_limit() {
