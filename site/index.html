@@ -48,11 +48,14 @@
     <button class="copy" type="button" data-copy="cargo install --git https://github.com/saeeedhany/pock">copy</button>
   </div>
   <figure>
-    <video muted loop playsinline preload="auto" width="1440" height="810" poster="media/hero.webp" aria-label="a sentence is selected in a web page, super and a are pressed, and a popup next to the mouse shows its arabic translation">
+    <video controls muted loop playsinline preload="auto" width="1440" height="810" poster="media/hero.webp" aria-label="a sentence is selected in a web page, super and a are pressed, and a popup next to the mouse shows its arabic translation">
       <source src="media/hero.webm" type="video/webm">
       <source src="media/hero.mp4" type="video/mp4">
     </video>
-    <button class="toggle" type="button" data-clip="intro">play</button>
+    <div class="clipkeys">
+      <button class="full" type="button" data-clip="intro">full screen</button>
+      <button class="toggle" type="button" data-clip="intro">play</button>
+    </div>
     <figcaption>select, press super+a, read. escape closes it.</figcaption>
   </figure>
 </section>
@@ -68,11 +71,14 @@
     <li><kbd>t</kbd> pick any other language</li>
   </ul>
   <figure>
-    <video muted loop playsinline preload="none" width="1440" height="810" poster="media/translate.webp" aria-label="the word run is translated with its dictionary entries, then an arabic question is translated to english and then to french through the language picker">
+    <video controls muted loop playsinline preload="none" width="1440" height="810" poster="media/translate.webp" aria-label="the word run is translated with its dictionary entries, then an arabic question is translated to english and then to french through the language picker">
       <source src="media/translate.webm" type="video/webm">
       <source src="media/translate.mp4" type="video/mp4">
     </video>
-    <button class="toggle" type="button" data-clip="translate">play</button>
+    <div class="clipkeys">
+      <button class="full" type="button" data-clip="translate">full screen</button>
+      <button class="toggle" type="button" data-clip="translate">play</button>
+    </div>
     <figcaption>one word with its dictionary, then an arabic question into english and french.</figcaption>
   </figure>
 </section>
@@ -87,11 +93,14 @@
     <li><kbd>drag</kbd> move a pinned popup</li>
   </ul>
   <figure>
-    <video muted loop playsinline preload="none" width="1440" height="810" poster="media/follow.webp" aria-label="the popup follows the mouse around the page, gets pinned with space, is dragged aside, and follows the mouse again after space">
+    <video controls muted loop playsinline preload="none" width="1440" height="810" poster="media/follow.webp" aria-label="the popup follows the mouse around the page, gets pinned with space, is dragged aside, and follows the mouse again after space">
       <source src="media/follow.webm" type="video/webm">
       <source src="media/follow.mp4" type="video/mp4">
     </video>
-    <button class="toggle" type="button" data-clip="follow">play</button>
+    <div class="clipkeys">
+      <button class="full" type="button" data-clip="follow">full screen</button>
+      <button class="toggle" type="button" data-clip="follow">play</button>
+    </div>
     <figcaption>a dot in the corner means it is pinned.</figcaption>
   </figure>
 </section>
@@ -108,11 +117,14 @@
     <li><kbd>e</kbd> edit the text and translate again</li>
   </ul>
   <figure>
-    <video muted loop playsinline preload="none" width="1600" height="900" poster="media/ocr.webp" aria-label="the screen freezes and dims, a settings label is clicked and translated, a box is dragged over an arabic poster heading and translated to english, and a line is edited before translating again">
+    <video controls muted loop playsinline preload="none" width="1600" height="900" poster="media/ocr.webp" aria-label="the screen freezes and dims, a settings label is clicked and translated, a box is dragged over an arabic poster heading and translated to english, and a line is edited before translating again">
       <source src="media/ocr.webm" type="video/webm">
       <source src="media/ocr.mp4" type="video/mp4">
     </video>
-    <button class="toggle" type="button" data-clip="screen reading">play</button>
+    <div class="clipkeys">
+      <button class="full" type="button" data-clip="screen reading">full screen</button>
+      <button class="toggle" type="button" data-clip="screen reading">play</button>
+    </div>
     <figcaption>a label in an app, an arabic heading in a picture, and a quick fix with e.</figcaption>
   </figure>
 </section>
@@ -133,11 +145,14 @@
     <li><kbd>escape</kbd> close</li>
   </ul>
   <figure>
-    <video muted loop playsinline preload="none" width="1440" height="810" poster="media/keys.webp" aria-label="a long paragraph is translated, scrolled with j and k, copied with y, and translated back to english with s">
+    <video controls muted loop playsinline preload="none" width="1440" height="810" poster="media/keys.webp" aria-label="a long paragraph is translated, scrolled with j and k, copied with y, and translated back to english with s">
       <source src="media/keys.webm" type="video/webm">
       <source src="media/keys.mp4" type="video/mp4">
     </video>
-    <button class="toggle" type="button" data-clip="keys">play</button>
+    <div class="clipkeys">
+      <button class="full" type="button" data-clip="keys">full screen</button>
+      <button class="toggle" type="button" data-clip="keys">play</button>
+    </div>
     <figcaption>scroll, copy, swap. speaking is the one thing a silent clip cannot show.</figcaption>
   </figure>
 </section>
@@ -148,11 +163,14 @@
     <p>pock is also a command line translator for pipes and scripts. when one engine fails it falls back to the next, and <code>--json</code> hands you everything: the dictionary, alternatives, examples and transliteration.</p>
   </div>
   <figure>
-    <video muted loop playsinline preload="none" width="1120" height="630" poster="media/cli.webp" aria-label="a terminal runs pock translate good morning, pipes see you tomorrow into pock translate, and lists dictionary words for run with jq">
+    <video controls muted loop playsinline preload="none" width="1120" height="630" poster="media/cli.webp" aria-label="a terminal runs pock translate good morning, pipes see you tomorrow into pock translate, and lists dictionary words for run with jq">
       <source src="media/cli.webm" type="video/webm">
       <source src="media/cli.mp4" type="video/mp4">
     </video>
-    <button class="toggle" type="button" data-clip="terminal">play</button>
+    <div class="clipkeys">
+      <button class="full" type="button" data-clip="terminal">full screen</button>
+      <button class="toggle" type="button" data-clip="terminal">play</button>
+    </div>
     <figcaption>arguments, pipes and json.</figcaption>
   </figure>
 </section>
@@ -163,11 +181,14 @@
     <p>every translation goes into a history on your machine. search it, star the ones worth keeping, and export it as csv, tsv or json when you want to study them.</p>
   </div>
   <figure>
-    <video muted loop playsinline preload="none" width="1120" height="630" poster="media/history.webp" aria-label="a terminal lists the pock history, searches it for morning, and prints it as csv">
+    <video controls muted loop playsinline preload="none" width="1120" height="630" poster="media/history.webp" aria-label="a terminal lists the pock history, searches it for morning, and prints it as csv">
       <source src="media/history.webm" type="video/webm">
       <source src="media/history.mp4" type="video/mp4">
     </video>
-    <button class="toggle" type="button" data-clip="history">play</button>
+    <div class="clipkeys">
+      <button class="full" type="button" data-clip="history">full screen</button>
+      <button class="toggle" type="button" data-clip="history">play</button>
+    </div>
     <figcaption>list, search, export.</figcaption>
   </figure>
 </section>
@@ -178,11 +199,14 @@
     <p>pock takes its colours from xresources, the same place dwm and st read theirs, and from pywal if you use it. change your theme and run <code>pock reload</code>; the popup follows.</p>
   </div>
   <figure>
-    <video muted loop playsinline preload="none" width="1600" height="600" poster="media/themes.webp" aria-label="a dwm desktop with two terminals and an open pock popup switches between black, blue, gruvbox and white themes, and the bar, both terminals and the popup change colour together">
+    <video controls muted loop playsinline preload="none" width="1600" height="600" poster="media/themes.webp" aria-label="a dwm desktop with two terminals and an open pock popup switches between black, blue, gruvbox and white themes, and the bar, both terminals and the popup change colour together">
       <source src="media/themes.webm" type="video/webm">
       <source src="media/themes.mp4" type="video/mp4">
     </video>
-    <button class="toggle" type="button" data-clip="themes">play</button>
+    <div class="clipkeys">
+      <button class="full" type="button" data-clip="themes">full screen</button>
+      <button class="toggle" type="button" data-clip="themes">play</button>
+    </div>
     <figcaption>black, blue, gruvbox, white.</figcaption>
   </figure>
 </section>

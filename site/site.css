@@ -151,10 +151,9 @@ video {
   cursor: pointer;
 }
 figcaption { margin-top: 10px; color: var(--fg1); font-size: 14px; }
-.toggle {
-  position: absolute;
-  top: 12px;
-  right: 12px;
+.clipkeys { position: absolute; top: 12px; right: 12px; display: none; gap: 8px; }
+.js .clipkeys { display: flex; }
+.clipkeys button {
   padding: 5px 12px;
   border: 1px solid var(--line2);
   border-radius: 14px;
@@ -163,7 +162,7 @@ figcaption { margin-top: 10px; color: var(--fg1); font-size: 14px; }
   font: 12px/1.2 var(--mono);
   cursor: pointer;
 }
-.toggle:hover, .toggle:focus-visible { color: var(--accent); border-color: var(--accent); }
+.clipkeys button:hover, .clipkeys button:focus-visible { color: var(--accent); border-color: var(--accent); }
 
 .steps { margin: 26px 0 0; padding: 0; list-style: none; counter-reset: step; }
 .steps > li { position: relative; padding-left: 40px; margin-bottom: 26px; counter-increment: step; }
@@ -187,8 +186,10 @@ footer { margin-top: 120px; padding-top: 28px; padding-bottom: 56px; border-top:
 footer p { margin: 0 0 6px; max-width: 70ch; }
 
 @media (max-width: 700px) {
+  html { scroll-padding-top: 120px; }
   body { font-size: 16px; }
-  .bar { gap: 16px; padding: 0 14px; }
+  .bar { flex-wrap: wrap; height: auto; gap: 8px 16px; padding: 10px 14px; }
+  .bar nav { flex-basis: 100%; flex-wrap: wrap; gap: 8px 14px; overflow: visible; }
   .bar .out { display: none; }
   main, footer { padding: 0 16px; }
   section { padding-top: 80px; }

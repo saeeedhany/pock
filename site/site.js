@@ -1,5 +1,6 @@
 const reduced = matchMedia("(prefers-reduced-motion: reduce)").matches;
 document.documentElement.classList.toggle("motion", !reduced);
+document.documentElement.classList.add("js");
 
 const play = (v) => v.play().catch(() => {});
 
@@ -13,6 +14,21 @@ for (const figure of document.querySelectorAll("figure")) {
   const video = figure.querySelector("video");
   const button = figure.querySelector("button.toggle");
   if (!video || !button) continue;
+  video.removeAttribute("controls");
+  const full = figure.querySelector("button.full");
+  if (full) {
+    const enter = video.requestFullscreen || video.webkitRequestFullscreen || video.webkitEnterFullscreen;
+    full.setAttribute("aria-label", `show the ${full.dataset.clip} clip full screen`);
+    if (enter) {
+      full.addEventListener("click", () => {
+        delete video.dataset.held;
+        play(video);
+        Promise.resolve(enter.call(video)).catch(() => {});
+      });
+    } else {
+      full.hidden = true;
+    }
+  }
   const toggle = () => {
     if (video.paused) {
       delete video.dataset.held;

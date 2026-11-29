@@ -124,3 +124,37 @@ test("install shows both dwm bindings", async () => {
   assert.ok(text.includes('SHCMD("pock popup")') && text.includes('SHCMD("pock ocr")'), "both bindings");
   await context.close();
 });
+
+test("without javascript every clip has its own controls and no dead buttons", async () => {
+  const { context, page } = await open({ javaScriptEnabled: false });
+  const controls = await page.$$eval("video", (vs) => vs.map((v) => v.hasAttribute("controls")));
+  assert.ok(controls.length === 8 && controls.every(Boolean), `controls: ${controls}`);
+  const shown = await page.$$eval("figure button", (bs) => bs.filter((b) => b.offsetParent !== null).length);
+  assert.equal(shown, 0, "buttons that need javascript are hidden");
+  await context.close();
+});
+
+test("with javascript the clips use the page's own buttons", async () => {
+  const { context, page } = await open();
+  const controls = await page.$$eval("video", (vs) => vs.filter((v) => v.hasAttribute("controls")).length);
+  assert.equal(controls, 0);
+  await context.close();
+});
+
+test("every menu link is on screen on a phone", async () => {
+  const { context, page } = await open({ viewport: { width: 390, height: 844 } });
+  const boxes = await page.$$eval(".bar nav a", (as) => as.map((a) => { const r = a.getBoundingClientRect(); return [a.textContent, r.left, r.right]; }));
+  for (const [name, left, right] of boxes) assert.ok(left >= 0 && right <= 390, `${name} at ${left}..${right}`);
+  await context.close();
+});
+
+test("every clip can be opened full screen", async () => {
+  const { context, page } = await open({ viewport: { width: 390, height: 844 } });
+  const names = await page.$$eval("figure button.full", (bs) => bs.map((b) => b.getAttribute("aria-label")));
+  assert.equal(names.length, 8, `full screen buttons: ${names}`);
+  assert.equal(new Set(names).size, 8, `labels must be distinct: ${names}`);
+  await page.click("#history figure button.full");
+  await page.waitForTimeout(500);
+  assert.equal(await page.evaluate(() => document.fullscreenElement?.closest("section")?.id), "history");
+  await context.close();
+});
