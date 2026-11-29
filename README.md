@@ -6,9 +6,13 @@ Select text in any program, press your shortcut, and a popup next to the mouse s
 
 ## Install
 
+With rust:
+
 ```sh
-cargo install --path .
+cargo install --git https://github.com/saeeedhany/pock
 ```
+
+Or take the prebuilt binary for x86_64 Linux from the [releases](https://github.com/saeeedhany/pock/releases) page and put `pock` somewhere on your `PATH`. It needs `alsa-lib` for sound.
 
 ## Configure
 
