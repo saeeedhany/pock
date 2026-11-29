@@ -2,7 +2,7 @@
 
 A fast translator for X11 desktops like dwm, i3 and bspwm.
 
-This release is the core: a command line translator that works in pipes and scripts, with automatic fallback between engines and a searchable local history. The popup, the archive window and OCR come next.
+Select text in any program, press your shortcut, and a popup next to the mouse shows the translation. pock is also a command line translator that works in pipes and scripts, with automatic fallback between engines and a searchable local history. The archive window and OCR come next.
 
 ## Install
 
@@ -33,6 +33,87 @@ Engines:
 
 1. `google`: Google Translate's free endpoint. Full results with dictionary entries, alternatives, definitions, examples and transliteration.
 2. `mymemory`: MyMemory's free public API, used automatically when Google fails or rate limits. Plain translation only, about 5000 characters a day. Set `mymemory_email` under `[engines]` to raise that limit.
+
+## Popup
+
+Bind a key to `pock popup`. In dwm, add this to `config.h` and rebuild:
+
+```c
+{ MODKEY, XK_t, spawn, SHCMD("pock popup") },
+```
+
+With sxhkd:
+
+```
+super + t
+    pock popup
+```
+
+`pock popup` starts the daemon the first time if it is not running. To have it ready from login, add `pock daemon &` to `.xinitrc` or your autostart.
+
+The popup translates whatever is highlighted (the primary selection, or the clipboard when nothing is highlighted). It never appears on its own, and it never touches your clipboard unless you copy.
+
+Keys while the popup is open:
+
+1. `y` copy the translation, `Y` copy the original
+2. `s` swap: translate the result back the other way
+3. `p` hear the translation, `P` hear the original (press again to stop)
+4. `t` translate into another language: type to filter, arrows to choose, Enter to translate
+5. `a` show or hide the full dictionary, definitions and examples
+6. `r` retry after an error
+7. `j` and `k`, arrows or the mouse wheel to scroll long text
+8. `Escape` or a click anywhere outside to close (the click still reaches what you clicked)
+
+Every button in the popup can also be clicked.
+
+Popup settings, all optional, shown with their defaults:
+
+```toml
+[popup]
+font = "Noto Sans"
+font_size = 15
+width = 460
+max_height_ratio = 0.7
+corner_radius = 10
+border_width = 1
+padding = 14
+
+[theme]
+pywal = true
+
+[colors]
+background = "#1e1f22"
+foreground = "#e6e6e6"
+dim = "#9a9a9a"
+accent = "#7aa2f7"
+border = "#3a3c40"
+
+[speech]
+provider = "google"
+
+[keys]
+copy = "y"
+copy_source = "Y"
+swap = "s"
+speak = "p"
+speak_source = "P"
+target = "t"
+alternatives = "a"
+retry = "r"
+close = "Escape"
+```
+
+Colours come from `[colors]` first, then Xresources (`pock.background`, `pock.accent` and so on), then pywal (`~/.cache/wal/colors.json`), then the generic Xresources `*.background`, `*.foreground`, `*.color4` and `*.color8`. Rounded corners need a compositor such as picom; without one the popup is square. Set `provider = "espeak"` to pronounce offline with espeak-ng.
+
+After changing the config, run `pock reload`. `pock quit` stops the daemon.
+
+## Pronunciation
+
+```sh
+pock speak "good morning"
+pock speak -l ar "صباح الخير"
+echo "hello there" | pock speak --provider espeak
+```
 
 ## Translate
 
