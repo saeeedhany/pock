@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use pock::app::{self, AppError, Ctx, TranslateOpts};
-use pock::cli::{Cli, Command, ExportFormat, HistoryArgs, HistoryCommand, ListArgs, ProviderArg, SpeakArgs, TranslateArgs};
+use pock::cli::{AnkiCommand, Cli, Command, ExportFormat, HistoryArgs, HistoryCommand, ListArgs, ProviderArg, SpeakArgs, TranslateArgs};
 use pock::config::{self, Config};
 use pock::engine;
 use pock::history::{Query, Store};
@@ -20,6 +20,7 @@ fn main() -> ExitCode {
         Command::Langs { json } => write_langs(json, &mut out).map_err(AppError::from),
         Command::Translate(args) => run_translate(args, &mut out),
         Command::History(args) => run_history(args, &mut out),
+        Command::Anki { command } => run_anki(command, &mut out),
         Command::Daemon => run_daemon(),
         Command::Popup { text } => run_popup(text),
         Command::Ocr { print } => run_ocr(print, &mut out),
@@ -83,6 +84,47 @@ fn now() -> i64 {
 fn load_config() -> Result<Config, AppError> {
     let env_lang = std::env::var("LANG").ok();
     Ok(config::load(&config::config_path(), env_lang.as_deref())?)
+}
+
+fn words(n: usize) -> String {
+    format!("{n} starred {}", if n == 1 { "word" } else { "words" })
+}
+
+fn run_anki(command: AnkiCommand, out: &mut dyn Write) -> Result<(), AppError> {
+    let config = load_config()?;
+    if !config.anki.enabled {
+        return Err(AppError::Input("Anki support is off; set enabled = true under [anki] in ~/.config/pock/config.toml".to_string()));
+    }
+    let store = Store::open(&config::history_path())?;
+    let timeout = Duration::from_millis(config.engines.timeout_ms);
+    let anki = pock::anki::Anki::new(&config.anki, timeout);
+    let waiting = store.pending_anki()?.len();
+    match command {
+        AnkiCommand::Status => {
+            if anki.reachable() {
+                writeln!(out, "Anki is open; {} waiting", words(waiting))?;
+            } else {
+                writeln!(out, "Anki is not reachable at {}; {} waiting", anki.url(), words(waiting))?;
+            }
+        }
+        AnkiCommand::Sync => {
+            if waiting == 0 {
+                writeln!(out, "nothing to send")?;
+                return Ok(());
+            }
+            let url = config.speech.google_url.clone().unwrap_or_else(|| pock::speech::TTS_URL.to_string());
+            let sound = |t: &pock::model::Translation| pock::speech::fetch_google(&url, &t.source_text, &t.source_lang, timeout).ok();
+            let report = pock::anki::sync(&anki, &store, &sound, now());
+            if report.unreachable {
+                return Err(AppError::Input(format!("Anki is not reachable at {}; {} waiting", anki.url(), words(store.pending_anki()?.len()))));
+            }
+            writeln!(out, "sent {}, already in Anki {}, failed {}", report.sent, report.already, report.failed.len())?;
+            for (word, why) in &report.failed {
+                writeln!(out, "{word}: {why}")?;
+            }
+        }
+    }
+    Ok(())
 }
 
 fn open_store(config: &Config) -> Option<Store> {

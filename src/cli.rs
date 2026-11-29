@@ -31,6 +31,11 @@ pub enum Command {
     Quit,
     #[command(about = "Browse and manage translation history")]
     History(HistoryArgs),
+    #[command(about = "Send starred translations to Anki")]
+    Anki {
+        #[command(subcommand)]
+        command: AnkiCommand,
+    },
     #[command(about = "List supported languages")]
     Langs {
         #[arg(long, help = "Print as JSON")]
@@ -136,4 +141,12 @@ pub struct SpeakArgs {
 pub enum ProviderArg {
     Google,
     Espeak,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum AnkiCommand {
+    #[command(about = "Send every starred translation not sent yet")]
+    Sync,
+    #[command(about = "Say whether Anki is reachable and how many words are waiting")]
+    Status,
 }

@@ -215,3 +215,93 @@ fn rate_limited_google_is_remembered_in_the_state_folder() {
     let state = std::fs::read_to_string(d.path().join("state/pock/cooldown")).unwrap_or_default();
     assert!(state.starts_with("google "), "cooldown file: {state:?}");
 }
+
+fn fake_anki() -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            let mut got = Vec::new();
+            let mut buf = [0u8; 65536];
+            while let Ok(n) = s.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len = text[..end].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                    if got.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+            }
+            let text = String::from_utf8_lossy(&got);
+            let reply = if text.contains("\"deckNames\"") || text.contains("\"modelNames\"") {
+                r#"{"result":[],"error":null}"#
+            } else if text.contains("\"addNote\"") {
+                r#"{"result":1,"error":null}"#
+            } else {
+                r#"{"result":6,"error":null}"#
+            };
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", reply.len(), reply);
+        }
+    });
+    url
+}
+
+fn closed_url() -> String {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    format!("http://127.0.0.1:{port}")
+}
+
+fn anki_config(d: &tempfile::TempDir, url: &str) {
+    std::fs::create_dir_all(d.path().join("config/pock")).unwrap();
+    std::fs::write(
+        d.path().join("config/pock/config.toml"),
+        format!("[anki]\nenabled = true\nurl = \"{url}\"\n[speech]\ngoogle_url = \"{}/tts\"\n", closed_url()),
+    )
+    .unwrap();
+}
+
+fn seed_starred(d: &tempfile::TempDir) {
+    seed(d);
+    pock(d).args(["history", "star", "1"]).assert().success();
+}
+
+#[test]
+fn anki_sync_sends_starred_words() {
+    let d = tempfile::tempdir().unwrap();
+    anki_config(&d, &fake_anki());
+    seed_starred(&d);
+    assert_eq!(stdout(pock(&d).args(["anki", "sync"])), "sent 1, already in Anki 0, failed 0\n");
+    assert_eq!(stdout(pock(&d).args(["anki", "sync"])), "nothing to send\n");
+}
+
+#[test]
+fn anki_status_when_closed() {
+    let d = tempfile::tempdir().unwrap();
+    let url = closed_url();
+    anki_config(&d, &url);
+    seed_starred(&d);
+    assert_eq!(stdout(pock(&d).args(["anki", "status"])), format!("Anki is not reachable at {url}; 1 starred word waiting\n"));
+}
+
+#[test]
+fn anki_status_when_open() {
+    let d = tempfile::tempdir().unwrap();
+    anki_config(&d, &fake_anki());
+    seed_starred(&d);
+    assert_eq!(stdout(pock(&d).args(["anki", "status"])), "Anki is open; 1 starred word waiting\n");
+}
+
+#[test]
+fn anki_off_says_how_to_turn_it_on() {
+    let d = tempfile::tempdir().unwrap();
+    pock(&d)
+        .args(["anki", "sync"])
+        .assert()
+        .failure()
+        .stderr("pock: Anki support is off; set enabled = true under [anki] in ~/.config/pock/config.toml\n");
+}
