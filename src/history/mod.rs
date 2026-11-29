@@ -200,6 +200,18 @@ impl Store {
             .transpose()
     }
 
+    pub fn find_saved(&self, source_text: &str, source_lang: Option<&str>, target_lang: &str) -> Result<Option<Entry>, HistoryError> {
+        self.conn
+            .query_row(
+                &format!("SELECT {COLUMNS} FROM entries e WHERE source_text = ?1 AND (?2 IS NULL OR source_lang = ?2) AND target_lang = ?3 ORDER BY last_used DESC, id DESC LIMIT 1"),
+                params![source_text, source_lang, target_lang],
+                Store::entry,
+            )
+            .optional()?
+            .map(Store::finish)
+            .transpose()
+    }
+
     pub fn get(&self, id: i64) -> Result<Option<Entry>, HistoryError> {
         self.conn
             .query_row(&format!("SELECT {COLUMNS} FROM entries e WHERE id = ?1"), params![id], Store::entry)
@@ -286,6 +298,34 @@ mod tests {
 
     fn store() -> Store {
         Store::open_in_memory().unwrap()
+    }
+
+    #[test]
+    fn find_saved_matches_text_and_target() {
+        let s = store();
+        s.record(&tr("run", "يجري", "en", "ar"), Origin::Cli, 10).unwrap();
+        assert!(s.find_saved("run", None, "ar").unwrap().is_some());
+        assert!(s.find_saved("run", None, "fr").unwrap().is_none());
+        assert!(s.find_saved("run", Some("de"), "ar").unwrap().is_none());
+        assert!(s.find_saved("run", Some("en"), "ar").unwrap().is_some());
+    }
+
+    #[test]
+    fn find_saved_prefers_the_latest_use() {
+        let s = store();
+        s.record(&tr("ok", "حسنا", "en", "ar"), Origin::Cli, 10).unwrap();
+        s.record(&tr("ok", "حسنا", "tl", "ar"), Origin::Cli, 20).unwrap();
+        assert_eq!(s.find_saved("ok", None, "ar").unwrap().unwrap().translation.source_lang, "tl");
+    }
+
+    #[test]
+    fn saved_flag_is_never_stored() {
+        let s = store();
+        let mut t = tr("run", "يجري", "en", "ar");
+        t.saved = true;
+        assert!(!serde_json::to_string(&t).unwrap().contains("saved"));
+        let id = s.record(&t, Origin::Cli, 10).unwrap();
+        assert!(!s.get(id).unwrap().unwrap().translation.saved);
     }
 
     fn text_query(q: &str) -> Query {

@@ -190,6 +190,7 @@ pock translate --json run | jq .dictionary
 pock translate --lines < sentences.txt
 pock translate --engine mymemory thank you
 pock translate --no-history "something private"
+pock translate --fresh run
 ```
 
 Plain output is the translation only, so it composes with other tools:
@@ -199,6 +200,8 @@ xclip -o | pock translate | xclip -selection clipboard
 ```
 
 `--json` prints the full result on one line. With `--lines`, each line is translated on its own and blank lines stay blank (`null` in JSON mode).
+
+Text you translated before is answered from history at once, without asking any engine. `--fresh` asks the engines anyway and saves the new answer over the old one. Naming an engine with `--engine` always asks it.
 
 ## History
 

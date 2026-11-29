@@ -182,6 +182,7 @@ pub fn parse(body: &str, source_text: &str, target: &str) -> Result<Translation,
         alternatives,
         definitions,
         examples,
+        saved: false,
     })
 }
 

@@ -13,6 +13,8 @@ pub struct Translation {
     pub alternatives: Vec<String>,
     pub definitions: Vec<DefinitionGroup>,
     pub examples: Vec<String>,
+    #[serde(skip)]
+    pub saved: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]

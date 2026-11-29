@@ -16,6 +16,7 @@ pub struct TranslateOpts {
     pub json: bool,
     pub lines: bool,
     pub record: bool,
+    pub fresh: bool,
 }
 
 pub struct Ctx<'a> {
@@ -50,7 +51,14 @@ fn nothing() -> AppError {
 }
 
 fn translate_one(text: &str, opts: &TranslateOpts, ctx: &Ctx, err: &mut dyn Write) -> Result<crate::model::Translation, AppError> {
-    let t = route::translate_routed(ctx.chain, text, opts.source.as_deref(), opts.target.as_deref(), &ctx.config.languages)?;
+    let from_history = match ctx.store {
+        Some(store) if !opts.fresh && ctx.config.history.enabled => route::saved(store, text, opts.source.as_deref(), opts.target.as_deref(), &ctx.config.languages),
+        _ => None,
+    };
+    let t = match from_history {
+        Some(t) => t,
+        None => route::translate_routed(ctx.chain, text, opts.source.as_deref(), opts.target.as_deref(), &ctx.config.languages)?,
+    };
     if opts.record
         && ctx.config.history.enabled
         && let Some(store) = ctx.store
@@ -187,7 +195,7 @@ mod tests {
     }
 
     fn opts() -> TranslateOpts {
-        TranslateOpts { source: None, target: None, json: false, lines: false, record: true }
+        TranslateOpts { source: None, target: None, json: false, lines: false, record: true, fresh: false }
     }
 
     fn run(s: &Setup, input: &str, o: &TranslateOpts) -> (Result<(), AppError>, String, String) {
@@ -196,6 +204,39 @@ mod tests {
         let mut err = Vec::new();
         let r = translate(input, o, &ctx, &mut out, &mut err);
         (r, String::from_utf8(out).unwrap(), String::from_utf8(err).unwrap())
+    }
+
+    #[test]
+    fn saved_answer_skips_the_engines() {
+        let s = setup(false);
+        let t = Translation { source_text: "hello".into(), text: "أهلا".into(), source_lang: "en".into(), target_lang: "ar".into(), engine: "google".into(), ..Default::default() };
+        s.store.record(&t, Origin::Cli, 5).unwrap();
+        let (r, out, _) = run(&s, "hello", &opts());
+        r.unwrap();
+        assert_eq!(out, "أهلا\n");
+        assert!(s.inputs.lock().unwrap().is_empty());
+        assert_eq!(s.store.find_saved("hello", None, "ar").unwrap().unwrap().use_count, 2);
+    }
+
+    #[test]
+    fn fresh_asks_the_engines() {
+        let s = setup(false);
+        let t = Translation { source_text: "hello".into(), text: "أهلا".into(), source_lang: "en".into(), target_lang: "ar".into(), engine: "google".into(), ..Default::default() };
+        s.store.record(&t, Origin::Cli, 5).unwrap();
+        let (r, out, _) = run(&s, "hello", &TranslateOpts { fresh: true, ..opts() });
+        r.unwrap();
+        assert_eq!(out, "مرحبا\n");
+        assert_eq!(*s.inputs.lock().unwrap(), vec!["hello"]);
+    }
+
+    #[test]
+    fn history_off_never_reads() {
+        let mut s = setup(false);
+        s.config.history.enabled = false;
+        let t = Translation { source_text: "hello".into(), text: "أهلا".into(), source_lang: "en".into(), target_lang: "ar".into(), engine: "google".into(), ..Default::default() };
+        s.store.record(&t, Origin::Cli, 5).unwrap();
+        run(&s, "hello", &opts()).0.unwrap();
+        assert_eq!(*s.inputs.lock().unwrap(), vec!["hello"]);
     }
 
     #[test]

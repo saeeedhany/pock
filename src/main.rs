@@ -145,8 +145,9 @@ fn run_translate(args: TranslateArgs, out: &mut dyn Write) -> Result<(), AppErro
     let chain = engine::build_chain(&config.engines, args.engine.as_deref())?;
     let input = read_input(&args)?;
     let record = !args.no_history;
-    let store = if record { open_store(&config) } else { None };
-    let opts = TranslateOpts { source, target, json: args.json, lines: args.lines, record };
+    let fresh = args.fresh || args.engine.is_some();
+    let store = if record || !fresh { open_store(&config) } else { None };
+    let opts = TranslateOpts { source, target, json: args.json, lines: args.lines, record, fresh };
     let ctx = Ctx { config: &config, chain: &chain, store: store.as_ref(), now: now() };
     let stderr = std::io::stderr();
     app::translate(&input, &opts, &ctx, out, &mut stderr.lock())

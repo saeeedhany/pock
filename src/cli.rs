@@ -54,6 +54,8 @@ pub struct TranslateArgs {
     pub lines: bool,
     #[arg(long, help = "Do not save to history")]
     pub no_history: bool,
+    #[arg(long, help = "Ask the engines even if history has this text")]
+    pub fresh: bool,
 }
 
 #[derive(Debug, Args)]

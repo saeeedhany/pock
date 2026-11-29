@@ -36,6 +36,13 @@ fn same_language_message(code: &str) -> String {
     format!("This text is already {name}. Set a second language as secondary under [languages] in ~/.config/pock/config.toml.")
 }
 
+pub fn saved(store: &crate::history::Store, text: &str, source: Option<&str>, explicit_target: Option<&str>, langs: &Languages) -> Option<Translation> {
+    let target = pick_target(text, source, explicit_target, langs);
+    let mut t = store.find_saved(text, source, &target).ok()??.translation;
+    t.saved = true;
+    Some(t)
+}
+
 pub fn translate_routed(
     chain: &Chain,
     text: &str,
@@ -106,6 +113,19 @@ mod tests {
 
     fn ar_en() -> Languages {
         Languages { primary: "ar".into(), secondary: Some("en".into()) }
+    }
+
+    #[test]
+    fn saved_answer_uses_the_routed_target() {
+        let store = crate::history::Store::open_in_memory().unwrap();
+        for tl in ["ar", "fr"] {
+            let t = Translation { source_text: "hello".into(), text: format!("hello {tl}"), source_lang: "en".into(), target_lang: tl.into(), engine: "google".into(), ..Default::default() };
+            store.record(&t, crate::history::Origin::Cli, 10).unwrap();
+        }
+        let plain = saved(&store, "hello", None, None, &ar_en()).unwrap();
+        assert_eq!((plain.target_lang.as_str(), plain.saved), ("ar", true));
+        assert_eq!(saved(&store, "hello", None, Some("fr"), &ar_en()).unwrap().target_lang, "fr");
+        assert!(saved(&store, "goodbye", None, None, &ar_en()).is_none());
     }
 
     fn english_only() -> Languages {
