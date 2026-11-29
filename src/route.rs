@@ -14,21 +14,52 @@ pub fn pick_target(text: &str, source: Option<&str>, explicit: Option<&str>, lan
     }
 }
 
+#[derive(Debug, Clone, PartialEq, thiserror::Error)]
+pub enum RouteError {
+    #[error(transparent)]
+    Engines(#[from] ChainError),
+    #[error("{}", same_language_message(.0))]
+    SameLanguage(String),
+}
+
+impl RouteError {
+    pub fn summary(&self) -> String {
+        match self {
+            RouteError::Engines(e) => e.summary(),
+            RouteError::SameLanguage(_) => self.to_string(),
+        }
+    }
+}
+
+fn same_language_message(code: &str) -> String {
+    let name = lang::info(code).map_or(code, |i| i.name);
+    format!("This text is already {name}. Set a second language as secondary under [languages] in ~/.config/pock/config.toml.")
+}
+
 pub fn translate_routed(
     chain: &Chain,
     text: &str,
     source: Option<&str>,
     explicit_target: Option<&str>,
     langs: &Languages,
-) -> Result<Translation, ChainError> {
+) -> Result<Translation, RouteError> {
+    let nowhere_else = |code: &str| explicit_target.is_none() && langs.secondary.is_none() && code == langs.primary;
     let target = pick_target(text, source, explicit_target, langs);
+    if let Some(found) = source.map(str::to_string).or_else(|| lang::detect(text))
+        && nowhere_else(&found)
+    {
+        return Err(RouteError::SameLanguage(found));
+    }
     let first = chain.translate(&Request { text, source, target: &target })?;
+    if nowhere_else(&first.source_lang) && first.source_lang == target {
+        return Err(RouteError::SameLanguage(first.source_lang));
+    }
     if explicit_target.is_none()
         && target == langs.primary
         && first.source_lang == langs.primary
         && let Some(secondary) = &langs.secondary
     {
-        return chain.translate(&Request { text, source, target: secondary });
+        return Ok(chain.translate(&Request { text, source, target: secondary })?);
     }
     Ok(first)
 }
@@ -69,6 +100,32 @@ mod tests {
 
     fn ar_en() -> Languages {
         Languages { primary: "ar".into(), secondary: Some("en".into()) }
+    }
+
+    fn english_only() -> Languages {
+        Languages { primary: "en".into(), secondary: None }
+    }
+
+    #[test]
+    fn text_already_in_the_only_language_asks_for_a_second_one() {
+        let (c, targets) = chain("en");
+        let e = translate_routed(&c, "good morning everyone, how are you today?", None, None, &english_only()).unwrap_err();
+        assert_eq!(e, RouteError::SameLanguage("en".into()));
+        assert!(targets.lock().unwrap().is_empty(), "no request goes out");
+        assert_eq!(e.summary(), "This text is already English. Set a second language as secondary under [languages] in ~/.config/pock/config.toml.");
+    }
+
+    #[test]
+    fn engine_finding_the_same_language_asks_too() {
+        let (c, _) = chain("en");
+        let e = translate_routed(&c, "ok", None, None, &english_only()).unwrap_err();
+        assert_eq!(e, RouteError::SameLanguage("en".into()));
+    }
+
+    #[test]
+    fn an_explicit_target_is_respected_even_if_it_matches() {
+        let (c, _) = chain("en");
+        assert!(translate_routed(&c, "good morning everyone, how are you today?", None, Some("en"), &english_only()).is_ok());
     }
 
     #[test]

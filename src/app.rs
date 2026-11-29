@@ -1,7 +1,7 @@
 use std::io::Write;
 
 use crate::config::{Config, ConfigError};
-use crate::engine::{Chain, ChainError};
+use crate::engine::Chain;
 use crate::history::{HistoryError, Origin, Query, Store};
 use crate::lang;
 use crate::output::{self, HistoryFormat};
@@ -32,7 +32,7 @@ pub enum AppError {
     #[error(transparent)]
     Config(#[from] ConfigError),
     #[error(transparent)]
-    Translate(#[from] ChainError),
+    Translate(#[from] crate::route::RouteError),
     #[error(transparent)]
     History(#[from] HistoryError),
     #[error("{0}")]
