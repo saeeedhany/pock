@@ -524,6 +524,18 @@ impl Daemon {
     fn apply(&mut self, effect: Effect) -> Result<(), DaemonError> {
         match effect {
             Effect::Translate { id, text, source, target } => {
+                if self.settings.config.history.enabled
+                    && let Some(store) = &self.store
+                    && let Some(t) = route::saved(store, &text, source.as_deref(), target.as_deref(), &self.settings.config.languages)
+                {
+                    if self.tx.send(Msg::Translated(id, Box::new(Ok(t)))).is_ok() {
+                        self.waker.wake();
+                    }
+                    return Ok(());
+                }
+                self.apply(Effect::Refresh { id, text, source, target })?;
+            }
+            Effect::Refresh { id, text, source, target } => {
                 let chain = self.settings.chain.clone();
                 let langs = self.settings.config.languages.clone();
                 let tx = self.tx.clone();

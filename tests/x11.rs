@@ -237,7 +237,10 @@ fn bin() -> String {
 
 const FAKE_GOOGLE_REPLY: &str = r#"{"sentences":[{"trans":"صباح الخير","orig":"good morning"}],"src":"en"}"#;
 
+static FAKE_REQUESTS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
 fn handle_fake_google(mut stream: std::net::TcpStream) {
+    FAKE_REQUESTS.fetch_add(1, Ordering::SeqCst);
     use std::io::{Read, Write};
     let mut buf = [0u8; 8192];
     let mut got = Vec::new();
@@ -1199,4 +1202,21 @@ fn typing_in_the_second_layout_gives_its_letters() {
     xdotool(&["key", "Escape"]);
     assert!(std::process::Command::new("setxkbmap").args(["-layout", "us"]).status().unwrap().success());
     assert!(typed, "history: {seen}");
+}
+
+#[test]
+#[ignore]
+fn popup_answers_from_history_then_r_refreshes() {
+    let d = Daemon::start();
+    assert!(d.run(&["translate", "good evening"]).status.success());
+    let requests = || FAKE_REQUESTS.load(Ordering::SeqCst);
+    let before = requests();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "good evening"]).status.success());
+    let json = || String::from_utf8(d.run(&["history", "--json"]).stdout).unwrap();
+    assert!(wait_until(3000, || json().contains("\"use_count\":2")), "{}", json());
+    assert_eq!(requests(), before, "a saved answer must not ask the engine");
+    xdotool(&["key", "r"]);
+    assert!(wait_until(3000, || requests() == before + 1), "r did not ask the engine: {} {}", before, requests());
+    xdotool(&["key", "Escape"]);
 }

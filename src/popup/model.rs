@@ -90,6 +90,7 @@ pub struct Popup {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Translate { id: u64, text: String, source: Option<String>, target: Option<String> },
+    Refresh { id: u64, text: String, source: Option<String>, target: Option<String> },
     Record(Translation, Origin),
     Copy(String),
     Speak { text: String, lang: String },
@@ -323,6 +324,16 @@ impl Controller {
                     let (text, source, target) = (p.source_text.clone(), p.source.clone(), p.target.clone());
                     self.start(text, source, target)
                 }
+                Phase::Ready(t) if t.saved => {
+                    let (text, source, target) = (p.source_text.clone(), p.source.clone(), p.target.clone());
+                    self.start(text, source, target)
+                        .into_iter()
+                        .map(|e| match e {
+                            Effect::Translate { id, text, source, target } => Effect::Refresh { id, text, source, target },
+                            other => other,
+                        })
+                        .collect()
+                }
                 _ => Vec::new(),
             },
             Action::Close => {
@@ -494,6 +505,24 @@ mod tests {
         let e = c.open(Some("hello".into()));
         assert!(!e.iter().any(|x| matches!(x, Effect::Translate { .. })));
         assert!(matches!(c.popup().unwrap().phase, Phase::Ready(_)));
+    }
+
+    #[test]
+    fn retry_on_a_saved_answer_refreshes() {
+        let mut c = Controller::default();
+        c.open(Some("hello".into()));
+        let mut t = ready("hello", "en", "ar");
+        t.saved = true;
+        c.translated(1, Ok(t));
+        let e = c.action(Action::Retry);
+        assert_eq!(e[0], Effect::Refresh { id: 2, text: "hello".into(), source: None, target: None });
+        assert_eq!(c.popup().unwrap().phase, Phase::Loading);
+    }
+
+    #[test]
+    fn retry_on_a_fresh_answer_does_nothing() {
+        let mut c = ready_controller();
+        assert!(c.action(Action::Retry).is_empty());
     }
 
     #[test]

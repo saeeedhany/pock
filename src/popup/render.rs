@@ -158,7 +158,8 @@ impl Renderer {
         );
         let small = (fs * 0.8).max(6.0);
         let head_l = self.block(&header_left, &style(small, theme.dim, Align::Left));
-        let head_r = self.block(ready.map_or("", |t| t.engine.as_str()), &style(small, theme.dim, Align::Right));
+        let engine = ready.map_or(String::new(), |t| if t.saved { format!("{} (saved)", t.engine) } else { t.engine.clone() });
+        let head_r = self.block(&engine, &style(small, theme.dim, Align::Right));
         let header_h = head_l.height.max(head_r.height);
 
         let mut items: Vec<Item> = Vec::new();
@@ -667,6 +668,20 @@ mod tests {
         assert_eq!(hit(&f, -5.0, -5.0), None);
         assert!(f.buttons.windows(2).all(|w| w[0].0.x + w[0].0.w <= w[1].0.x));
         assert!(f.buttons.iter().all(|(b, _)| b.y + b.h <= f.pixmap.height() as f32 && b.x + b.w <= f.pixmap.width() as f32));
+    }
+
+    #[test]
+    fn saved_answer_says_so_in_the_header() {
+        let (mut r, c, t) = setup();
+        let plain = ready("hi", "مرحبا", "en", "ar");
+        let mut saved = plain.clone();
+        if let Phase::Ready(tr) = &mut saved.phase {
+            tr.saved = true;
+        }
+        let header_ink = |f: &Frame| count_color(f, 0.0, c.popup.padding + 24.0, t.dim);
+        let a = header_ink(&draw(&mut r, &c, &t, &plain, 600, true));
+        let b = header_ink(&draw(&mut r, &c, &t, &saved, 600, true));
+        assert!(b > a + 20, "{a} {b}");
     }
 
     #[test]
