@@ -52,7 +52,7 @@ test("no horizontal scroll on desktop and phone", async () => {
 test("every section is there", async () => {
   const { context, page } = await open();
   const ids = await page.$$eval("main > section", (s) => s.map((e) => e.id));
-  assert.deepEqual(ids, ["top", "translate", "follow", "ocr", "keys", "cli", "themes", "install"]);
+  assert.deepEqual(ids, ["top", "translate", "follow", "ocr", "keys", "anki", "cli", "themes", "install"]);
   await context.close();
 });
 
@@ -86,7 +86,7 @@ test("every clip can be paused from the keyboard", async () => {
   const { context, page } = await open();
   await page.waitForTimeout(1500);
   const names = await page.$$eval("figure button.toggle", (bs) => bs.map((b) => b.getAttribute("aria-label")));
-  assert.equal(new Set(names).size, 8, `labels must be distinct: ${names}`);
+  assert.equal(new Set(names).size, 9, `labels must be distinct: ${names}`);
   assert.equal(await playing(page, "top"), true);
   await page.focus("#top figure button.toggle");
   await page.keyboard.press("Enter");
@@ -114,7 +114,7 @@ test("no third party requests and every clip is described", async () => {
   const allowed = new Set([`127.0.0.1:${port}`, "fonts.googleapis.com", "fonts.gstatic.com"]);
   for (const h of hosts) assert.ok(allowed.has(h), `unexpected request to ${h}`);
   const labels = await page.$$eval("video", (vs) => vs.map((v) => (v.getAttribute("aria-label") || "").length));
-  assert.ok(labels.length === 8 && labels.every((n) => n > 20), `labels: ${labels}`);
+  assert.ok(labels.length === 9 && labels.every((n) => n > 20), `labels: ${labels}`);
   await context.close();
 });
 
@@ -128,7 +128,7 @@ test("install shows both dwm bindings", async () => {
 test("without javascript every clip has its own controls and no dead buttons", async () => {
   const { context, page } = await open({ javaScriptEnabled: false });
   const controls = await page.$$eval("video", (vs) => vs.map((v) => v.hasAttribute("controls")));
-  assert.ok(controls.length === 8 && controls.every(Boolean), `controls: ${controls}`);
+  assert.ok(controls.length === 9 && controls.every(Boolean), `controls: ${controls}`);
   const shown = await page.$$eval("figure button", (bs) => bs.filter((b) => b.offsetParent !== null).length);
   assert.equal(shown, 0, "buttons that need javascript are hidden");
   await context.close();
@@ -153,8 +153,8 @@ test("the bar holds only pock and github", async () => {
 test("every clip can be opened full screen", async () => {
   const { context, page } = await open({ viewport: { width: 390, height: 844 } });
   const names = await page.$$eval("figure button.full", (bs) => bs.map((b) => b.getAttribute("aria-label")));
-  assert.equal(names.length, 8, `full screen buttons: ${names}`);
-  assert.equal(new Set(names).size, 8, `labels must be distinct: ${names}`);
+  assert.equal(names.length, 9, `full screen buttons: ${names}`);
+  assert.equal(new Set(names).size, 9, `labels must be distinct: ${names}`);
   await page.click("#history button.full");
   await page.waitForTimeout(500);
   assert.equal(await page.evaluate(() => document.fullscreenElement?.closest("figure")?.id), "history");
@@ -164,7 +164,7 @@ test("every clip can be opened full screen", async () => {
 const box = (page, sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top + scrollY, b: r.bottom + scrollY, w: r.width }; });
 
 test("rows sit side by side on a desktop and stack on a phone", async () => {
-  for (const id of ["top", "translate", "follow", "keys"]) {
+  for (const id of ["top", "translate", "follow", "keys", "anki"]) {
     const wide = await open();
     const t = await box(wide.page, `#${id} .side`);
     const f = await box(wide.page, `#${id} figure`);
@@ -179,9 +179,9 @@ test("rows sit side by side on a desktop and stack on a phone", async () => {
   }
 });
 
-test("follow puts its clip first", async () => {
+test("follow and anki put their clip first", async () => {
   const { context, page } = await open();
-  assert.ok((await box(page, "#follow figure")).l < (await box(page, "#follow .side")).l);
+  for (const id of ["follow", "anki"]) assert.ok((await box(page, `#${id} figure`)).l < (await box(page, `#${id} .side`)).l, id);
   await context.close();
 });
 

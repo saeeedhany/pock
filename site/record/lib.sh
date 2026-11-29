@@ -234,3 +234,32 @@ viewer() {
 }
 
 snap() { ffmpeg -loglevel error -y -f x11grab -video_size "${W}x${H}" -draw_mouse 1 -i :77 -frames:v 1 -update 1 "$1"; }
+
+ANKI_PORT=8767
+ANKI_CACHE=${XDG_CACHE_HOME:-$HOME/.cache}/pock-record
+
+anki_call() { curl -sf -X POST "http://127.0.0.1:$ANKI_PORT" -d "$1"; }
+
+anki_up() {
+  local base="$DEMO/anki"
+  [[ -f "$ANKI_CACHE/anki-base/prefs21.db" ]] || { echo "run $REC_DIR/anki.sh first" >&2; return 1; }
+  cp -r "$ANKI_CACHE/anki-base" "$base"
+  mkdir -p "$base/addons21"
+  cp -r "$ANKI_CACHE/ankiconnect" "$base/addons21/2055492159"
+  printf '{"mod": 4102444800, "disabled": false, "config": {"apiKey": null, "apiLogPath": null, "webBindAddress": "127.0.0.1", "webBindPort": %d, "webCorsOriginList": ["http://localhost"], "ignoreOriginList": []}}\n' \
+    "$ANKI_PORT" >"$base/addons21/2055492159/meta.json"
+  cat >>"$DEMO_HOME/.config/pock/config.toml" <<CONF
+
+[anki]
+enabled = true
+url = "http://127.0.0.1:$ANKI_PORT"
+
+[speech]
+provider = "espeak"
+CONF
+  demo_env "$POCK_BIN" reload >/dev/null
+  spawn demo_env env QT_QPA_PLATFORM=xcb QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu "$ANKI_CACHE/anki-venv/bin/anki" -b "$base"
+  wait_for 600 anki_call '{"action":"version","version":6}'
+  wait_for 600 xdotool search --onlyvisible --name ' - Anki$'
+  sleep 1.5
+}

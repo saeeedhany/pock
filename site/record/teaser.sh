@@ -19,6 +19,7 @@ beats=(
   "follow|2.0|15.0|2.6|1|it follows your mouse, space pins it"
   "ocr|2.5|20.5|3.0|1|freeze the screen and read text you cannot select"
   "keys|1.5|11.5|2.2|1|every action has a key: scroll, copy, swap"
+  "anki|1.0|15.0|2.5|1|star a word with f and it becomes an anki card"
   "cli|1.0|13.5|2.8|0.55|a command line for pipes, scripts and json"
   "history|1.5|11.5|2.5|0.6|a local history you can search and export"
   "themes|0.0|8.5|1.4|1|colours from xresources and pywal"
