@@ -191,3 +191,27 @@ fn quit_without_daemon() {
     pock(&d).arg("quit").assert().code(1).stderr(contains("not running"));
     pock(&d).arg("reload").assert().code(1).stderr(contains("not running"));
 }
+
+#[test]
+fn rate_limited_google_is_remembered_in_the_state_folder() {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            let mut buf = [0u8; 4096];
+            let _ = s.read(&mut buf);
+            let _ = s.write_all(b"HTTP/1.1 429 Too Many Requests\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+        }
+    });
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("config/pock")).unwrap();
+    std::fs::write(
+        d.path().join("config/pock/config.toml"),
+        format!("[engines]\norder = [\"google\"]\ngoogle_url = \"http://{addr}/translate_a/single\"\n"),
+    )
+    .unwrap();
+    pock(&d).args(["translate", "--no-history", "hello"]).assert().failure();
+    let state = std::fs::read_to_string(d.path().join("state/pock/cooldown")).unwrap_or_default();
+    assert!(state.starts_with("google "), "cooldown file: {state:?}");
+}

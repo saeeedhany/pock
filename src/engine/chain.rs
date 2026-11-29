@@ -1,15 +1,22 @@
 use std::fmt;
 
+use crate::engine::cooldown::{self, Cooldowns};
 use crate::engine::{Engine, EngineError, Request};
 use crate::model::Translation;
 
 pub struct Chain {
     engines: Vec<Box<dyn Engine>>,
+    cooldowns: Option<Cooldowns>,
 }
 
 impl Chain {
     pub fn new(engines: Vec<Box<dyn Engine>>) -> Chain {
-        Chain { engines }
+        Chain { engines, cooldowns: None }
+    }
+
+    pub fn with_cooldowns(mut self, cooldowns: Cooldowns) -> Chain {
+        self.cooldowns = Some(cooldowns);
+        self
     }
 
     pub fn names(&self) -> Vec<&'static str> {
@@ -17,11 +24,28 @@ impl Chain {
     }
 
     pub fn translate(&self, req: &Request) -> Result<Translation, ChainError> {
+        let now = cooldown::now();
+        let cooling: Vec<bool> = self.engines.iter().map(|e| self.cooldowns.as_ref().is_some_and(|c| c.cooling(e.name(), now))).collect();
+        let all_cooling = cooling.iter().all(|c| *c);
         let mut attempts = Vec::new();
-        for engine in &self.engines {
+        for (engine, cool) in self.engines.iter().zip(cooling) {
+            if cool && !all_cooling {
+                attempts.push((engine.name().to_string(), EngineError::RateLimited));
+                continue;
+            }
             match engine.translate(req) {
-                Ok(t) => return Ok(t),
-                Err(e) => attempts.push((engine.name().to_string(), e)),
+                Ok(t) => {
+                    if let Some(c) = &self.cooldowns {
+                        c.clear(engine.name());
+                    }
+                    return Ok(t);
+                }
+                Err(e) => {
+                    if let (EngineError::RateLimited, Some(c)) = (&e, &self.cooldowns) {
+                        c.mark(engine.name(), now);
+                    }
+                    attempts.push((engine.name().to_string(), e));
+                }
             }
         }
         Err(ChainError { attempts })
@@ -140,6 +164,67 @@ mod tests {
         let (m, _) = fake("mymemory", Err(EngineError::Timeout));
         let e = Chain::new(vec![g, m]).translate(&REQ).unwrap_err();
         assert_eq!(e.to_string(), "all engines failed: google: rate limited; mymemory: timed out");
+    }
+
+    use crate::engine::cooldown::{COOLDOWN_SECS, Cooldowns, now};
+
+    fn cooldowns() -> (tempfile::TempDir, Cooldowns) {
+        let dir = tempfile::tempdir().unwrap();
+        let c = Cooldowns::at(dir.path().join("state/cooldown"));
+        (dir, c)
+    }
+
+    #[test]
+    fn rate_limited_engine_is_skipped_while_it_cools_down() {
+        let (_dir, cool) = cooldowns();
+        let (g, g_calls) = fake("google", Err(EngineError::RateLimited));
+        let (m, m_calls) = fake("mymemory", Ok(()));
+        let chain = Chain::new(vec![g, m]).with_cooldowns(cool);
+        chain.translate(&REQ).unwrap();
+        chain.translate(&REQ).unwrap();
+        assert_eq!((g_calls.load(Ordering::SeqCst), m_calls.load(Ordering::SeqCst)), (1, 2));
+    }
+
+    #[test]
+    fn cooldown_is_shared_through_its_file() {
+        let (_dir, cool) = cooldowns();
+        let (g, _) = fake("google", Err(EngineError::RateLimited));
+        let (m, _) = fake("mymemory", Ok(()));
+        Chain::new(vec![g, m]).with_cooldowns(cool.clone()).translate(&REQ).unwrap();
+        let (g2, g2_calls) = fake("google", Ok(()));
+        let (m2, _) = fake("mymemory", Ok(()));
+        let t = Chain::new(vec![g2, m2]).with_cooldowns(cool).translate(&REQ).unwrap();
+        assert_eq!(t.engine, "mymemory");
+        assert_eq!(g2_calls.load(Ordering::SeqCst), 0);
+    }
+
+    #[test]
+    fn cooldown_ends_after_ten_minutes() {
+        let (_dir, cool) = cooldowns();
+        assert_eq!(COOLDOWN_SECS, 600);
+        cool.mark("google", 1000);
+        assert!(cool.cooling("google", 1599));
+        assert!(!cool.cooling("google", 1600));
+        assert!(!cool.cooling("mymemory", 1000));
+    }
+
+    #[test]
+    fn every_engine_cooling_is_still_tried() {
+        let (_dir, cool) = cooldowns();
+        let (g, g_calls) = fake("google", Err(EngineError::RateLimited));
+        let chain = Chain::new(vec![g]).with_cooldowns(cool);
+        assert!(chain.translate(&REQ).is_err());
+        assert!(chain.translate(&REQ).is_err());
+        assert_eq!(g_calls.load(Ordering::SeqCst), 2);
+    }
+
+    #[test]
+    fn success_clears_the_cooldown() {
+        let (_dir, cool) = cooldowns();
+        cool.mark("google", now());
+        let (g, _) = fake("google", Ok(()));
+        Chain::new(vec![g]).with_cooldowns(cool.clone()).translate(&REQ).unwrap();
+        assert!(!cool.cooling("google", now()));
     }
 
     fn failed(attempts: &[(&str, EngineError)]) -> ChainError {

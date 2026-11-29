@@ -417,6 +417,10 @@ pub fn history_path() -> PathBuf {
     xdg_dir("XDG_DATA_HOME", ".local/share").join("pock").join("history.db")
 }
 
+pub fn cooldown_path() -> PathBuf {
+    xdg_dir("XDG_STATE_HOME", ".local/state").join("pock").join("cooldown")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

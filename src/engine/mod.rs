@@ -1,5 +1,6 @@
 pub mod chain;
 pub mod chunk;
+pub mod cooldown;
 pub mod google;
 pub mod mymemory;
 
@@ -79,7 +80,7 @@ pub fn build_chain(engines: &crate::config::Engines, only: Option<&str>) -> Resu
             }
         }
     }
-    Ok(Chain::new(list))
+    Ok(Chain::new(list).with_cooldowns(cooldown::Cooldowns::at(crate::config::cooldown_path())))
 }
 
 #[cfg(test)]
