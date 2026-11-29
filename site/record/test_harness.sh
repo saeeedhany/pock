@@ -10,7 +10,7 @@ leftovers() {
   for pid in $(pgrep -x pock); do
     tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -q "pock-demo-home" && echo "pock"
   done
-  pgrep -a python3 | grep -q "engine.py --port 8765" && echo "engine"
+  pgrep -a python3 | grep -q "engine.py --port 8766" && echo "engine"
   pgrep -ax ffmpeg | grep -q "x11grab" && echo "ffmpeg"
   true
 }

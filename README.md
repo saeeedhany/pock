@@ -235,6 +235,26 @@ Formats:
 3. `--csv`: the same columns as standard CSV.
 4. `--json`: an array with every stored detail.
 
+## Anki
+
+pock can turn the words you star into Anki flashcards. It talks to the [AnkiConnect](https://ankiweb.net/shared/info/2055492159) add-on, so the Anki desktop app needs that add-on installed. Turn it on in the config:
+
+```toml
+[anki]
+enabled = true
+url = "http://127.0.0.1:8765"
+deck = "pock"
+```
+
+Star a word in the popup with `f`. If Anki is open, the word becomes a card at once and the popup says `Starred, sent to Anki`. If Anki is closed, the star still counts and the word waits; it goes the next time a star reaches Anki, or when you run:
+
+```sh
+pock anki sync
+pock anki status
+```
+
+The first time, pock creates a deck and a note type, both called `pock`. A card shows the word on the front, and on the back the translation, its transliteration, up to two dictionary lines, an example and the pronunciation. Each word is sent once: deleting a card in Anki does not bring it back, a word already in the deck counts as already there, and unstarring never removes anything from Anki.
+
 ## Languages
 
 ```sh

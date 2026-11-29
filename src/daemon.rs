@@ -60,6 +60,7 @@ enum Msg {
     Translated(u64, Box<Result<Translation, String>>),
     SpeechFailed(String),
     Recognized(u64, Result<String, String>),
+    Anki(u64, crate::anki::SyncReport),
 }
 
 struct OcrSession {
@@ -277,6 +278,12 @@ impl Daemon {
                 Msg::Recognized(id, result) => {
                     let effects = self.controller.recognized(id, result);
                     self.run(effects);
+                }
+                Msg::Anki(id, report) => {
+                    if let Some(message) = crate::anki::star_notice(&report) {
+                        let effects = self.controller.notice(id, &message);
+                        self.run(effects);
+                    }
                 }
                 Msg::SpeechFailed(message) => {
                     if let Some(id) = self.speaking {
@@ -554,6 +561,9 @@ impl Daemon {
                 let (starred, notice) = crate::history::star(self.store.as_ref(), self.settings.config.history.enabled, &translation, on);
                 let effects = self.controller.set_starred(starred, Some(&notice));
                 self.run(effects);
+                if on && starred && self.settings.config.anki.enabled {
+                    self.send_to_anki();
+                }
             }
             Effect::Record(t, origin) => {
                 if self.settings.config.history.enabled
@@ -589,6 +599,28 @@ impl Daemon {
             Effect::Redraw => self.redraw()?,
         }
         Ok(())
+    }
+
+    fn send_to_anki(&self) {
+        let Some(id) = self.controller.current_id() else { return };
+        let config = self.settings.config.clone();
+        let tx = self.tx.clone();
+        let waker = self.waker.clone();
+        std::thread::spawn(move || {
+            let report = match Store::open(&config::history_path()) {
+                Ok(store) => {
+                    let timeout = Duration::from_millis(config.engines.timeout_ms);
+                    let anki = crate::anki::Anki::new(&config.anki, timeout);
+                    let url = config.speech.google_url.clone().unwrap_or_else(|| crate::speech::TTS_URL.to_string());
+                    let sound = |t: &Translation| crate::speech::fetch_google(&url, &t.source_text, &t.source_lang, timeout).ok();
+                    crate::anki::sync(&anki, &store, &sound, now())
+                }
+                Err(e) => crate::anki::SyncReport { failed: vec![("history".to_string(), e.to_string())], ..Default::default() },
+            };
+            if tx.send(Msg::Anki(id, report)).is_ok() {
+                waker.wake();
+            }
+        });
     }
 
     fn redraw(&mut self) -> Result<(), DaemonError> {

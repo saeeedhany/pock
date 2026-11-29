@@ -1293,3 +1293,83 @@ fn f_with_history_off_keeps_the_popup_and_stars_nothing() {
     assert!(String::from_utf8(d.run(&["history", "--starred"]).stdout).unwrap().is_empty());
     xdotool(&["key", "Escape"]);
 }
+
+fn recording_anki() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let bodies: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
+    let seen = bodies.clone();
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            let mut got = Vec::new();
+            let mut buf = [0u8; 65536];
+            while let Ok(n) = s.read(&mut buf) {
+                if n == 0 {
+                    break;
+                }
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got).to_string();
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len = text[..end].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                    if got.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+            }
+            let text = String::from_utf8_lossy(&got).to_string();
+            let reply = if text.contains("\"deckNames\"") || text.contains("\"modelNames\"") {
+                r#"{"result":[],"error":null}"#
+            } else {
+                r#"{"result":1,"error":null}"#
+            };
+            seen.lock().unwrap().push(text);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", reply.len(), reply);
+        }
+    });
+    (url, bodies)
+}
+
+fn closed_port_url() -> String {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    format!("http://127.0.0.1:{port}")
+}
+
+fn with_anki(d: &Daemon, url: &str) {
+    let conf = d.dir.path().join("config/pock/config.toml");
+    let text = std::fs::read_to_string(&conf).unwrap() + &format!("[anki]\nenabled = true\nurl = \"{url}\"\n[speech]\ngoogle_url = \"{}/tts\"\n", closed_port_url());
+    std::fs::write(&conf, text).unwrap();
+    assert!(d.run(&["reload"]).status.success());
+}
+
+#[test]
+#[ignore]
+fn star_sends_to_anki_when_open() {
+    let d = Daemon::start();
+    let (url, bodies) = recording_anki();
+    with_anki(&d, &url);
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "good morning"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("good morning")));
+    xdotool(&["key", "f"]);
+    let added = || bodies.lock().unwrap().iter().any(|b| b.contains("\"addNote\"") && b.contains("good morning"));
+    assert!(wait_until(5000, added), "{:?}", bodies.lock().unwrap());
+    let status = || String::from_utf8(d.run(&["anki", "status"]).stdout).unwrap();
+    assert!(wait_until(2000, || status().contains("0 starred words waiting")), "{}", status());
+    xdotool(&["key", "Escape"]);
+}
+
+#[test]
+#[ignore]
+fn star_waits_when_anki_is_closed() {
+    let d = Daemon::start();
+    with_anki(&d, &closed_port_url());
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "good night"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("good night")));
+    xdotool(&["key", "f"]);
+    let status = || String::from_utf8(d.run(&["anki", "status"]).stdout).unwrap();
+    assert!(wait_until(3000, || status().contains("1 starred word waiting")), "{}", status());
+    assert_eq!(viewable_pock_windows(), 1);
+    xdotool(&["key", "Escape"]);
+}

@@ -159,6 +159,18 @@ impl Anki {
     }
 }
 
+pub fn star_notice(report: &SyncReport) -> Option<String> {
+    if report.sent > 0 {
+        Some("Starred, sent to Anki".to_string())
+    } else if report.already > 0 {
+        Some("Starred, already in Anki".to_string())
+    } else if report.unreachable {
+        Some("Starred, will go to Anki when it is open".to_string())
+    } else {
+        report.failed.first().map(|(_, why)| format!("Starred, Anki said: {why}"))
+    }
+}
+
 pub fn sync(anki: &Anki, store: &Store, sound: &dyn Fn(&Translation) -> Option<Vec<u8>>, now: i64) -> SyncReport {
     let mut report = SyncReport::default();
     let pending = match store.pending_anki() {
@@ -291,6 +303,21 @@ mod tests {
 
     fn actions(calls: &Calls) -> Vec<String> {
         calls.lock().unwrap().iter().map(|(a, _)| a.clone()).collect()
+    }
+
+    #[test]
+    fn star_notice_reads_the_report() {
+        let r = |sent, already, failed: &[(&str, &str)], unreachable| SyncReport {
+            sent,
+            already,
+            failed: failed.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(),
+            unreachable,
+        };
+        assert_eq!(star_notice(&r(1, 0, &[], false)).as_deref(), Some("Starred, sent to Anki"));
+        assert_eq!(star_notice(&r(0, 1, &[], false)).as_deref(), Some("Starred, already in Anki"));
+        assert_eq!(star_notice(&r(0, 0, &[], true)).as_deref(), Some("Starred, will go to Anki when it is open"));
+        assert_eq!(star_notice(&r(0, 0, &[("Anki", "valid api key must be provided")], false)).as_deref(), Some("Starred, Anki said: valid api key must be provided"));
+        assert_eq!(star_notice(&r(0, 0, &[], false)), None);
     }
 
     #[test]
