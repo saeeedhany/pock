@@ -1220,3 +1220,37 @@ fn popup_answers_from_history_then_r_refreshes() {
     assert!(wait_until(3000, || requests() == before + 1), "r did not ask the engine: {} {}", before, requests());
     xdotool(&["key", "Escape"]);
 }
+
+#[test]
+#[ignore]
+fn f_stars_the_shown_translation() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "good morning"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("good morning")));
+    let starred = || String::from_utf8(d.run(&["history", "--starred"]).stdout).unwrap();
+    xdotool(&["key", "f"]);
+    assert!(wait_until(2000, || starred().contains("good morning")), "{}", starred());
+    xdotool(&["key", "f"]);
+    assert!(wait_until(2000, || starred().is_empty()), "{}", starred());
+    assert_eq!(viewable_pock_windows(), 1);
+    xdotool(&["key", "Escape"]);
+}
+
+#[test]
+#[ignore]
+fn f_with_history_off_keeps_the_popup_and_stars_nothing() {
+    let d = Daemon::start();
+    let conf = d.dir.path().join("config/pock/config.toml");
+    let text = std::fs::read_to_string(&conf).unwrap() + "[history]\nenabled = false\n";
+    std::fs::write(&conf, text).unwrap();
+    assert!(d.run(&["reload"]).status.success());
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "good night"]).status.success());
+    std::thread::sleep(Duration::from_millis(800));
+    xdotool(&["key", "f"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(viewable_pock_windows(), 1);
+    assert!(String::from_utf8(d.run(&["history", "--starred"]).stdout).unwrap().is_empty());
+    xdotool(&["key", "Escape"]);
+}

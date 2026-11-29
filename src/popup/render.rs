@@ -100,6 +100,19 @@ fn preview(text: &str) -> String {
     out
 }
 
+fn star_path(cx: f32, cy: f32, outer: f32) -> Option<Path> {
+    let inner = outer * 0.45;
+    let mut pb = PathBuilder::new();
+    for i in 0..10 {
+        let r = if i % 2 == 0 { outer } else { inner };
+        let angle = -std::f32::consts::FRAC_PI_2 + i as f32 * std::f32::consts::PI / 5.0;
+        let (x, y) = (cx + r * angle.cos(), cy + r * angle.sin());
+        if i == 0 { pb.move_to(x, y) } else { pb.line_to(x, y) }
+    }
+    pb.close();
+    pb.finish()
+}
+
 impl Renderer {
     pub fn new() -> Renderer {
         Renderer { fonts: FontSystem::new(), cache: SwashCache::new() }
@@ -384,7 +397,16 @@ impl Renderer {
         self.draw(&mut pixmap, &mut l, pad, pad, None);
         let mut r = head_r;
         let pin_room = if popup.pinned { PIN_ROOM } else { 0.0 };
+        let engine_w = r.width;
         self.draw(&mut pixmap, &mut r, pad - pin_room, pad, None);
+        if popup.starred {
+            let radius = small * 0.48;
+            let gap = if engine_w > 0.0 { 7.0 } else { 0.0 };
+            let cx = pad + content_w - pin_room - engine_w - gap - radius;
+            if let Some(star) = star_path(cx, pad + header_h / 2.0, radius) {
+                pixmap.fill_path(&star, &paint(theme.accent), tiny_skia::FillRule::Winding, Transform::identity(), None);
+            }
+        }
         if popup.pinned
             && let Some(dot) = PathBuilder::from_circle(pad + content_w - PIN_RADIUS, pad + header_h / 2.0, PIN_RADIUS)
         {
@@ -524,7 +546,7 @@ mod tests {
     }
 
     fn popup(source: &str, phase: Phase) -> Popup {
-        Popup { id: 1, source_text: source.into(), source: None, target: None, phase, expanded: false, picker: None, scroll: 0.0, notice: None, pinned: false, origin: crate::history::Origin::Popup, edit: None }
+        Popup { id: 1, source_text: source.into(), source: None, target: None, phase, expanded: false, picker: None, scroll: 0.0, notice: None, pinned: false, origin: crate::history::Origin::Popup, edit: None, starred: false }
     }
 
     fn ready(source: &str, text: &str, sl: &str, tl: &str) -> Popup {
@@ -671,6 +693,18 @@ mod tests {
     }
 
     #[test]
+    fn starred_popup_shows_the_mark() {
+        let (mut r, c, t) = setup();
+        let plain = ready("hi", "مرحبا", "en", "ar");
+        let mut starred = plain.clone();
+        starred.starred = true;
+        let accent = |f: &Frame| count_color(f, 0.0, c.popup.padding + 24.0, t.accent);
+        let a = accent(&draw(&mut r, &c, &t, &plain, 600, true));
+        let b = accent(&draw(&mut r, &c, &t, &starred, 600, true));
+        assert!(b > a + 20, "{a} {b}");
+    }
+
+    #[test]
     fn saved_answer_says_so_in_the_header() {
         let (mut r, c, t) = setup();
         let plain = ready("hi", "مرحبا", "en", "ar");
@@ -779,7 +813,14 @@ mod tests {
         let mut editing_ar = ready("صباح", "morning", "ar", "en");
         editing_ar.edit = Some("صباح الخير".into());
         let no_text = popup("", Phase::Failed("No text found here".into()));
-        for (name, p) in [("en_ar", &en), ("ar_en", &ar), ("picker", &picker), ("pinned", &pinned), ("failed", &failed), ("reading", &reading), ("editing", &editing), ("editing_ar", &editing_ar), ("no_text", &no_text)] {
+        let mut starred = en.clone();
+        starred.starred = true;
+        if let Phase::Ready(t) = &mut starred.phase {
+            t.saved = true;
+        }
+        let mut starred_pinned = starred.clone();
+        starred_pinned.pinned = true;
+        for (name, p) in [("en_ar", &en), ("ar_en", &ar), ("picker", &picker), ("pinned", &pinned), ("failed", &failed), ("reading", &reading), ("editing", &editing), ("editing_ar", &editing_ar), ("no_text", &no_text), ("starred", &starred), ("starred_pinned", &starred_pinned)] {
             r.render(p, &theme, &config.popup, &config.keys, 700, true).pixmap.save_png(dir.join(format!("{name}.png"))).unwrap();
         }
         let mut expanded = en.clone();

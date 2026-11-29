@@ -22,6 +22,7 @@ pub enum Action {
     ScrollDown,
     TogglePin,
     Edit,
+    Star,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -85,12 +86,14 @@ pub struct Popup {
     pub pinned: bool,
     pub origin: Origin,
     pub edit: Option<String>,
+    pub starred: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Translate { id: u64, text: String, source: Option<String>, target: Option<String> },
     Refresh { id: u64, text: String, source: Option<String>, target: Option<String> },
+    Star { translation: Translation, on: bool },
     Record(Translation, Origin),
     Copy(String),
     Speak { text: String, lang: String },
@@ -149,6 +152,7 @@ impl Controller {
             pinned: false,
             origin,
             edit: None,
+            starred: false,
         })
     }
 
@@ -255,6 +259,15 @@ impl Controller {
         }
     }
 
+    pub fn set_starred(&mut self, on: bool, notice: Option<&str>) -> Vec<Effect> {
+        let Some(p) = self.popup.as_mut() else { return Vec::new() };
+        p.starred = on;
+        if let Some(n) = notice {
+            p.notice = Some(n.to_string());
+        }
+        vec![Effect::Redraw]
+    }
+
     fn source_lang(p: &Popup) -> String {
         match &p.phase {
             Phase::Ready(t) if !t.source_lang.is_empty() => t.source_lang.clone(),
@@ -351,6 +364,10 @@ impl Controller {
                 p.pinned = !p.pinned;
                 vec![Effect::Redraw]
             }
+            Action::Star => match &p.phase {
+                Phase::Ready(t) => vec![Effect::Star { translation: (**t).clone(), on: !p.starred }],
+                _ => Vec::new(),
+            },
             Action::ScrollUp | Action::ScrollDown => Vec::new(),
         }
     }
@@ -523,6 +540,34 @@ mod tests {
     fn retry_on_a_fresh_answer_does_nothing() {
         let mut c = ready_controller();
         assert!(c.action(Action::Retry).is_empty());
+    }
+
+    #[test]
+    fn star_toggles_through_an_effect() {
+        let mut c = ready_controller();
+        let e = c.action(Action::Star);
+        assert!(matches!(&e[..], [Effect::Star { on: true, translation }] if translation.source_text == "hello"));
+        assert_eq!(c.set_starred(true, Some("Starred")), vec![Effect::Redraw]);
+        let p = c.popup().unwrap();
+        assert!(p.starred);
+        assert_eq!(p.notice.as_deref(), Some("Starred"));
+        assert!(matches!(&c.action(Action::Star)[..], [Effect::Star { on: false, .. }]));
+    }
+
+    #[test]
+    fn star_does_nothing_while_loading() {
+        let mut c = Controller::default();
+        c.open(Some("hello".into()));
+        assert!(c.action(Action::Star).is_empty());
+    }
+
+    #[test]
+    fn record_reports_starred_state_quietly() {
+        let mut c = ready_controller();
+        c.set_starred(true, None);
+        let p = c.popup().unwrap();
+        assert!(p.starred);
+        assert!(p.notice.is_none());
     }
 
     #[test]

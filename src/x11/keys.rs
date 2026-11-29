@@ -203,6 +203,7 @@ fn action_for(name: &str) -> Action {
         "retry" => Action::Retry,
         "pin" => Action::TogglePin,
         "edit" => Action::Edit,
+        "star" => Action::Star,
         _ => Action::Close,
     }
 }

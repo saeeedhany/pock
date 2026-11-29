@@ -550,11 +550,31 @@ impl Daemon {
                     }
                 });
             }
+            Effect::Star { translation, on } => {
+                let found = match &self.store {
+                    Some(store) if self.settings.config.history.enabled => {
+                        Some(store.find_exact(&translation.source_text, &translation.source_lang, &translation.target_lang).ok().flatten().map(|e| (store, e.id)))
+                    }
+                    _ => None,
+                };
+                let effects = match found {
+                    None => self.controller.set_starred(false, Some("History is off")),
+                    Some(None) => self.controller.set_starred(false, Some("Not in history yet")),
+                    Some(Some((store, id))) => match store.set_starred(id, on) {
+                        Ok(_) => self.controller.set_starred(on, Some(if on { "Starred" } else { "Unstarred" })),
+                        Err(e) => self.controller.set_starred(!on, Some(&e.to_string())),
+                    },
+                };
+                self.run(effects);
+            }
             Effect::Record(t, origin) => {
                 if self.settings.config.history.enabled
                     && let Some(store) = &self.store
                 {
-                    store.record(&t, origin, now()).map_err(|e| DaemonError::Other(e.to_string()))?;
+                    let id = store.record(&t, origin, now()).map_err(|e| DaemonError::Other(e.to_string()))?;
+                    let starred = store.get(id).ok().flatten().is_some_and(|e| e.starred);
+                    let effects = self.controller.set_starred(starred, None);
+                    self.run(effects);
                 }
             }
             Effect::Copy(text) => self.clipboard.take(self.conn.as_ref(), self.control, &self.atoms, text)?,

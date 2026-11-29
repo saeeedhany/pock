@@ -66,11 +66,14 @@ Keys while the popup is open:
 3. `p` hear the translation, `P` hear the original (press again to stop)
 4. `t` translate into another language: type to filter, arrows to choose, Enter to translate
 5. `a` show or hide the full dictionary, definitions and examples
-6. `r` retry after an error
-7. `j` and `k`, arrows or the mouse wheel (while pinned) to scroll long text
-8. `space` pin the popup in place, or let it follow the mouse again
-9. `e` edit the original text: type to fix it, Enter to translate it again, Escape to leave it as it was (Ctrl+W or Ctrl+Backspace deletes a word, Ctrl+U clears the line)
-10. `Escape` or a click anywhere outside to close (the click still reaches what you clicked)
+6. `r` retry after an error, or ask the engines again when the answer came from history
+7. `f` star the translation, or unstar it (a star shows in the header; `pock history --starred` lists them)
+8. `j` and `k`, arrows or the mouse wheel (while pinned) to scroll long text
+9. `space` pin the popup in place, or let it follow the mouse again
+10. `e` edit the original text: type to fix it, Enter to translate it again, Escape to leave it as it was (Ctrl+W or Ctrl+Backspace deletes a word, Ctrl+U clears the line)
+11. `Escape` or a click anywhere outside to close (the click still reaches what you clicked)
+
+Text you translated before comes back from history at once, and the header says `(saved)` next to the engine name.
 
 Every button in the popup can also be clicked.
 
@@ -106,6 +109,7 @@ popup = "super+t"
 pin = "space"
 ocr = "super+shift+t"
 edit = "e"
+star = "f"
 ```
 
 Set `keys.popup` to the same shortcut you bound to `pock popup`. While the popup is open pock holds the keyboard, so pressing that shortcut again reopens the popup with the new selection, and any other Super, Alt or Ctrl shortcut closes the popup so your window manager keys keep working.

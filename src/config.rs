@@ -77,6 +77,7 @@ pub struct KeysConfig {
     pub pin: String,
     pub ocr: String,
     pub edit: String,
+    pub star: String,
 }
 
 impl Default for KeysConfig {
@@ -95,12 +96,13 @@ impl Default for KeysConfig {
             pin: "space".into(),
             ocr: "super+shift+t".into(),
             edit: "e".into(),
+            star: "f".into(),
         }
     }
 }
 
 impl KeysConfig {
-    pub fn entries(&self) -> [(&'static str, &str); 11] {
+    pub fn entries(&self) -> [(&'static str, &str); 12] {
         [
             ("copy", &self.copy),
             ("copy_source", &self.copy_source),
@@ -113,6 +115,7 @@ impl KeysConfig {
             ("close", &self.close),
             ("pin", &self.pin),
             ("edit", &self.edit),
+            ("star", &self.star),
         ]
     }
 }
@@ -424,6 +427,12 @@ pub fn cooldown_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn star_key_defaults_to_f() {
+        assert_eq!(defaults(None).keys.star, "f");
+        assert_eq!(parse("[keys]\nstar = \"x\"\n", None).unwrap().keys.star, "x");
+    }
 
     #[test]
     fn pin_key_parses_and_defaults_to_space() {
