@@ -6,21 +6,23 @@ use iced::alignment::Horizontal;
 use iced::futures::channel::oneshot;
 use iced::keyboard::{self, key::Named};
 use iced::widget::{Space, button, column, container, operation, row, rule, scrollable, text, text_input};
-use iced::{Background, Border, Color, Element, Event, Font, Length, Padding, Size, Subscription, Task, Theme, event, window};
+use iced::{Background, Border, Color, Element, Event, Font, Length, Padding, Point, Size, Subscription, Task, Theme, event, window};
 
 use crate::config::{self, Config};
-use crate::history::{Query, Store};
+use crate::history::{Entry, Query, Store};
 use crate::lang;
 use crate::theme::{self, Color as PockColor};
+use crate::x11::Monitor;
 use model::{Archive, Effect, Key, LIMIT};
 
 const SEARCH: &str = "search";
 const LIST: &str = "list";
-const ROW: f32 = 40.0;
-const TOP: f32 = 64.0;
-const BOTTOM: f32 = 44.0;
+const ROW: f32 = 58.0;
+const TOP: f32 = 68.0;
+const BOTTOM: f32 = 42.0;
+const PAD: u16 = 20;
 const HOLD: Duration = Duration::from_secs(10);
-const START: Size = Size::new(1000.0, 640.0);
+const LIST_SHARE: f32 = 4.0 / 9.0;
 
 #[derive(Debug, Clone)]
 enum Msg {
@@ -28,7 +30,7 @@ enum Msg {
     Query(String),
     Select(usize),
     Scrolled(f32),
-    Resized(f32),
+    Resized(Size),
     Starred(i64, bool, String),
     Due(i64),
     CloseRequested,
@@ -42,7 +44,7 @@ struct State {
     font: Font,
     size: f32,
     offset: f32,
-    height: f32,
+    window: Size,
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -58,35 +60,65 @@ fn color(c: PockColor) -> Color {
     Color::from_rgba8(c.r, c.g, c.b, c.a as f32 / 255.0)
 }
 
-fn load_colors(config: &Config) -> Colors {
+pub fn window_size(monitor_w: f32, monitor_h: f32) -> Size {
+    let w = (monitor_w * 0.5).clamp(760.0, 1280.0).min(monitor_w * 0.95);
+    let h = (monitor_h * 0.6).clamp(480.0, 880.0).min(monitor_h * 0.9);
+    Size::new(w.round(), h.round())
+}
+
+pub fn fit(s: &str, max_chars: usize) -> String {
+    let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() <= max_chars {
+        return flat;
+    }
+    let keep: String = flat.chars().take(max_chars.saturating_sub(1)).collect();
+    format!("{}\u{2026}", keep.trim_end())
+}
+
+fn screen(config: &Config) -> (Colors, Option<Monitor>) {
     use x11rb::connection::Connection;
-    let xres = x11rb::connect(None)
+    let (xres, monitor) = x11rb::connect(None)
         .ok()
         .and_then(|(conn, screen)| {
             let root = conn.setup().roots.get(screen)?.root;
             let atoms = crate::x11::Atoms::new(&conn).ok()?.reply().ok()?;
-            Some(crate::x11::resource_text(&conn, root, &atoms))
+            let xres = crate::x11::resource_text(&conn, root, &atoms);
+            let monitor = crate::x11::pointer(&conn, root)
+                .ok()
+                .and_then(|p| crate::x11::monitors(&conn, root).ok().map(|m| crate::x11::monitor_at(&m, p)));
+            Some((xres, monitor))
         })
         .unwrap_or_default();
     let wal = if config.theme.pywal { std::fs::read_to_string(theme::pywal_path()).ok().and_then(|j| theme::pywal(&j)) } else { None };
     let t = theme::resolve(&config.colors, &theme::xresources(&xres), wal.as_ref());
-    Colors { bg: color(t.background), fg: color(t.foreground), dim: color(t.dim), accent: color(t.accent), border: color(t.border) }
+    let colors = Colors { bg: color(t.background), fg: color(t.foreground), dim: color(t.dim), accent: color(t.accent), border: color(t.border) };
+    (colors, monitor)
 }
 
 pub fn run(config: Config) -> Result<(), String> {
     let store = Store::open(&config::history_path()).map_err(|e| e.to_string())?;
-    let colors = load_colors(&config);
+    let (colors, monitor) = screen(&config);
     let font = Font::with_name(Box::leak(config.popup.font.clone().into_boxed_str()));
     let size = config.popup.font_size;
+    let (start, position) = match monitor {
+        Some(m) => {
+            let s = window_size(m.w as f32, m.h as f32);
+            let at = Point::new(m.x as f32 + (m.w as f32 - s.width) / 2.0, m.y as f32 + (m.h as f32 - s.height) / 2.0);
+            (s, window::Position::Specific(at))
+        }
+        None => (window_size(1920.0, 1080.0), window::Position::Centered),
+    };
     let cell = std::sync::Mutex::new(Some((store, config)));
     let boot = move || {
         let (store, config) = cell.lock().unwrap_or_else(|e| e.into_inner()).take().expect("the archive starts once");
-        let mut state = State { archive: Archive::new(), store, config, colors, font, size, offset: 0.0, height: START.height };
+        let mut state = State { archive: Archive::new(), store, config, colors, font, size, offset: 0.0, window: start };
         state.search(String::new());
         state
     };
     let window = window::Settings {
-        size: START,
+        size: start,
+        position,
+        resizable: false,
         exit_on_close_request: false,
         platform_specific: window::settings::PlatformSpecific { application_id: "pock".to_string(), ..Default::default() },
         ..Default::default()
@@ -121,10 +153,14 @@ fn key_of(event: Event, status: event::Status, _id: window::Id) -> Option<Msg> {
             };
             Some(Msg::Key(k))
         }
-        Event::Window(window::Event::Resized(size)) => Some(Msg::Resized(size.height)),
+        Event::Window(window::Event::Resized(size)) => Some(Msg::Resized(size)),
         Event::Window(window::Event::CloseRequested) => Some(Msg::CloseRequested),
         _ => None,
     }
+}
+
+fn side<'a>(t: iced::widget::Text<'a>, code: &str) -> container::Container<'a, Msg> {
+    container(t).width(Length::Fill).align_x(if lang::is_rtl(code) { Horizontal::Right } else { Horizontal::Left })
 }
 
 impl State {
@@ -168,8 +204,8 @@ impl State {
                 self.offset = y;
                 Vec::new()
             }
-            Msg::Resized(h) => {
-                self.height = h;
+            Msg::Resized(s) => {
+                self.window = s;
                 Vec::new()
             }
             Msg::Starred(id, on, notice) => {
@@ -183,7 +219,7 @@ impl State {
     }
 
     fn reveal(&mut self) -> Task<Msg> {
-        let view = (self.height - TOP - BOTTOM).max(ROW);
+        let view = (self.window.height - TOP - BOTTOM).max(ROW);
         let top = self.archive.selected() as f32 * ROW;
         let target = if top < self.offset {
             top
@@ -259,129 +295,158 @@ impl State {
         text(s.into()).size(self.size).color(color)
     }
 
+    fn bold(&self) -> Font {
+        Font { weight: iced::font::Weight::Bold, ..self.font }
+    }
+
+    fn line(&self) -> Element<'static, Msg> {
+        let c = self.colors.border;
+        rule::horizontal(1).style(move |_| rule::Style { color: c, radius: 0.0.into(), fill_mode: rule::FillMode::Full, snap: true }).into()
+    }
+
     fn view(&self) -> Element<'_, Msg> {
         let c = self.colors;
         let search = text_input("search your history", self.archive.query_text())
             .id(SEARCH)
             .on_input(Msg::Query)
             .size(self.size)
-            .padding(Padding::from([6, 10]))
+            .padding(Padding::from([8, 12]))
             .style(move |_, status| text_input::Style {
-                background: Background::Color(c.bg),
+                background: Background::Color(Color { a: 0.04, ..c.fg }),
                 border: Border {
                     color: if matches!(status, text_input::Status::Focused { .. }) { c.accent } else { c.border },
                     width: 1.0,
-                    radius: 6.0.into(),
+                    radius: 8.0.into(),
                 },
                 icon: c.dim,
                 placeholder: c.dim,
                 value: c.fg,
                 selection: Color { a: 0.35, ..c.accent },
             });
-        let top = container(
-            row![self.label("/", c.accent).font(Font { weight: iced::font::Weight::Bold, ..self.font }), search, self.label(self.archive.count_label(), c.dim)]
-                .spacing(14)
-                .align_y(iced::Center),
-        )
-        .padding(Padding::from([12, 18]))
-        .height(TOP);
+        let top = container(row![search, self.label(self.archive.count_label(), c.dim).size(self.size * 0.9)].spacing(16).align_y(iced::Center))
+            .padding(Padding::from([0, PAD]))
+            .height(TOP)
+            .align_y(iced::Center);
+        let divider = rule::vertical(1).style(move |_| rule::Style { color: c.border, radius: 0.0.into(), fill_mode: rule::FillMode::Full, snap: true });
         let body = row![
-            container(self.list()).width(Length::FillPortion(5)),
-            rule::vertical(1).style(move |_| rule::Style { color: c.border, radius: 0.0.into(), fill_mode: rule::FillMode::Full, snap: true }),
-            container(self.detail()).width(Length::FillPortion(6)),
+            container(self.list()).width(Length::FillPortion(4)),
+            divider,
+            container(self.detail()).width(Length::FillPortion(5)),
         ]
         .height(Length::Fill);
-        let hint = match self.archive.notice() {
-            Some(n) => self.label(n.to_string(), c.accent),
-            None => self.label("j k move   s star   y copy   d delete   u undo   / search   esc clear or close", c.dim),
-        };
-        let bottom = container(hint.size(self.size * 0.85)).padding(Padding::from([12, 18])).height(BOTTOM);
-        let line = || rule::horizontal(1).style(move |_| rule::Style { color: c.border, radius: 0.0.into(), fill_mode: rule::FillMode::Full, snap: true });
-        container(column![top, line(), body, line(), bottom])
+        container(column![top, self.line(), body, self.line(), self.footer()])
             .style(move |_| container::Style { background: Some(Background::Color(c.bg)), text_color: Some(c.fg), ..Default::default() })
             .width(Length::Fill)
             .height(Length::Fill)
             .into()
     }
 
+    fn footer(&self) -> Element<'_, Msg> {
+        let c = self.colors;
+        let small = self.size * 0.85;
+        let content: Element<'_, Msg> = match self.archive.notice() {
+            Some(n) => self.label(n.to_string(), c.accent).size(small).into(),
+            None => {
+                let keys = [("j k", "move"), ("/", "search"), ("s", "star"), ("y", "copy"), ("d", "delete"), ("u", "undo"), ("esc", "close")];
+                row(keys.into_iter().map(|(k, what)| {
+                    row![self.label(k, c.accent).size(small).font(self.bold()), self.label(what, c.dim).size(small)].spacing(6).into()
+                }))
+                .spacing(20)
+                .into()
+            }
+        };
+        container(content).padding(Padding::from([0, PAD])).height(BOTTOM).align_y(iced::Center).into()
+    }
+
+    fn row_chars(&self) -> usize {
+        let width = self.window.width * LIST_SHARE - f32::from(PAD) * 2.0 - 24.0;
+        (width / (self.size * 0.56)).max(8.0) as usize
+    }
+
     fn list(&self) -> Element<'_, Msg> {
         let c = self.colors;
         if self.archive.entries().is_empty() {
             let empty = if self.archive.query_text().is_empty() { "nothing translated yet" } else { "nothing matches" };
-            return container(self.label(empty, c.dim)).padding(18).into();
+            return container(self.label(empty, c.dim)).padding(PAD).into();
         }
-        let rows = self.archive.entries().iter().enumerate().map(|(i, e)| {
-            let selected = i == self.archive.selected();
-            let t = &e.translation;
-            let mark = self.label(if e.starred { "★" } else { " " }, c.accent).width(18);
-            let source = side(self.label(one_line(&t.source_text), c.fg).wrapping(text::Wrapping::None), &t.source_lang).width(Length::FillPortion(1)).clip(true);
-            let target = side(self.label(one_line(&t.text), if selected { c.fg } else { c.dim }).wrapping(text::Wrapping::None), &t.target_lang)
-                .width(Length::FillPortion(1))
-                .clip(true);
-            button(row![mark, source, target].spacing(12).height(Length::Fill).align_y(iced::Center))
-                .on_press(Msg::Select(i))
-                .height(ROW)
-                .width(Length::Fill)
-                .padding(Padding::from([0, 18]))
-                .style(move |_, status| button::Style {
-                    background: Some(Background::Color(if selected {
-                        Color { a: 0.22, ..c.accent }
-                    } else if matches!(status, button::Status::Hovered) {
-                        Color { a: 0.08, ..c.fg }
-                    } else {
-                        c.bg
-                    })),
-                    text_color: c.fg,
-                    border: Border::default(),
-                    ..Default::default()
-                })
-                .into()
-        });
+        let chars = self.row_chars();
+        let rows = self.archive.entries().iter().enumerate().map(|(i, e)| self.list_row(i, e, chars));
         scrollable(column(rows)).id(LIST).on_scroll(|v| Msg::Scrolled(v.absolute_offset().y)).height(Length::Fill).into()
+    }
+
+    fn list_row(&self, i: usize, e: &Entry, chars: usize) -> Element<'_, Msg> {
+        let c = self.colors;
+        let selected = i == self.archive.selected();
+        let t = &e.translation;
+        let mark = container(self.label(if e.starred { "\u{2605}" } else { "" }, c.accent).size(self.size * 0.8)).width(16);
+        let lines = column![
+            side(self.label(fit(&t.source_text, chars), c.fg).wrapping(text::Wrapping::None), &t.source_lang),
+            side(self.label(fit(&t.text, chars), if selected { c.fg } else { c.dim }).size(self.size * 0.92).wrapping(text::Wrapping::None), &t.source_lang),
+        ]
+        .spacing(2);
+        button(row![mark, lines].spacing(8).height(Length::Fill).align_y(iced::Center))
+            .on_press(Msg::Select(i))
+            .height(ROW)
+            .width(Length::Fill)
+            .padding(Padding::from([0, PAD]))
+            .style(move |_, status| button::Style {
+                background: Some(Background::Color(if selected {
+                    Color { a: 0.18, ..c.accent }
+                } else if matches!(status, button::Status::Hovered) {
+                    Color { a: 0.05, ..c.fg }
+                } else {
+                    c.bg
+                })),
+                text_color: c.fg,
+                border: Border::default(),
+                ..Default::default()
+            })
+            .into()
     }
 
     fn detail(&self) -> Element<'_, Msg> {
         let c = self.colors;
         let Some(e) = self.archive.selected_entry() else { return Space::new().into() };
         let t = &e.translation;
-        let bold = Font { weight: iced::font::Weight::Bold, ..self.font };
-        let mut col = column![
-            side(self.label(t.source_text.clone(), c.fg).size(self.size * 1.35).font(bold), &t.source_lang),
-            side(self.label(t.text.clone(), c.fg).size(self.size * 1.35), &t.target_lang),
+        let mut head = column![
+            side(self.label(t.source_text.clone(), c.fg).size(self.size * 1.4).font(self.bold()), &t.source_lang),
+            side(self.label(t.text.clone(), c.fg).size(self.size * 1.25), &t.source_lang),
         ]
-        .spacing(10);
+        .spacing(8);
         if let Some(r) = t.source_translit.as_ref().or(t.target_translit.as_ref()) {
-            col = col.push(side(self.label(r.clone(), c.dim), &t.target_lang));
+            head = head.push(side(self.label(r.clone(), c.dim).size(self.size * 0.92), &t.source_lang));
         }
-        for g in t.dictionary.iter().take(4) {
-            let words: Vec<&str> = g.entries.iter().take(6).map(|w| w.word.as_str()).collect();
+        let mut col = column![head].spacing(18);
+        if !t.dictionary.is_empty() {
             let sep = if lang::is_rtl(&t.target_lang) { "\u{060C} " } else { ", " };
-            col = col.push(row![self.label(g.pos.clone(), c.accent), side(self.label(words.join(sep), c.fg), &t.target_lang)].spacing(12));
+            let lines = t.dictionary.iter().take(4).map(|g| {
+                let words: Vec<&str> = g.entries.iter().take(6).map(|w| w.word.as_str()).collect();
+                row![
+                    container(self.label(g.pos.clone(), c.accent).size(self.size * 0.85)).width(72),
+                    side(self.label(words.join(sep), c.fg), &t.source_lang),
+                ]
+                .spacing(12)
+                .align_y(iced::Center)
+                .into()
+            });
+            col = col.push(self.line()).push(column(lines).spacing(8));
         }
         if let Some(x) = t.examples.first() {
-            col = col.push(self.label(format!("\u{201C}{x}\u{201D}"), c.dim));
+            col = col.push(self.label(format!("\u{201C}{x}\u{201D}"), c.dim).size(self.size * 0.92));
         }
         let name = |code: &str| lang::info(code).map_or_else(|| code.to_string(), |i| i.name.to_lowercase());
-        let mut meta = format!("{} \u{2192} {}", name(&t.source_lang), name(&t.target_lang));
+        let mut pair = format!("{} \u{2192} {}", name(&t.source_lang), name(&t.target_lang));
         if !t.engine.is_empty() {
-            meta.push_str(&format!(", {}", t.engine));
+            pair.push_str(&format!("  \u{00B7}  {}", t.engine));
         }
-        col = col.push(Space::new().height(6)).push(self.label(meta, c.dim));
         let times = if e.use_count == 1 { "used once".to_string() } else { format!("used {} times", e.use_count) };
-        col = col.push(self.label(format!("{times}, last on {}", day(e.last_used)), c.dim));
+        let mut meta = column![self.label(pair, c.dim).size(self.size * 0.85), self.label(format!("{times}  \u{00B7}  last on {}", day(e.last_used)), c.dim).size(self.size * 0.85)].spacing(4);
         if e.starred {
-            col = col.push(self.label("★ starred", c.accent));
+            meta = meta.push(self.label("\u{2605} starred", c.accent).size(self.size * 0.85));
         }
-        scrollable(container(col).padding(Padding::from([18, 22]))).height(Length::Fill).into()
+        col = col.push(self.line()).push(meta);
+        scrollable(container(col).padding(Padding::from([PAD, PAD + 4]))).height(Length::Fill).into()
     }
-}
-
-fn side<'a>(t: iced::widget::Text<'a>, code: &str) -> container::Container<'a, Msg> {
-    container(t).width(Length::Fill).align_x(if lang::is_rtl(code) { Horizontal::Right } else { Horizontal::Left })
-}
-
-fn one_line(s: &str) -> String {
-    s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
 fn day(unix: i64) -> String {
@@ -389,4 +454,30 @@ fn day(unix: i64) -> String {
     let local = time::UtcOffset::current_local_offset().map_or(utc, |o| utc.to_offset(o));
     let month = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"][local.month() as usize - 1];
     format!("{} {month} {}", local.day(), local.year())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_window_is_about_half_the_screen() {
+        assert_eq!(window_size(1920.0, 1080.0), Size::new(960.0, 648.0));
+        assert_eq!(window_size(2560.0, 1440.0), Size::new(1280.0, 864.0));
+        assert_eq!(window_size(3840.0, 2160.0), Size::new(1280.0, 880.0));
+    }
+
+    #[test]
+    fn small_screens_get_a_usable_window_that_still_fits() {
+        assert_eq!(window_size(1366.0, 768.0), Size::new(760.0, 480.0));
+        assert_eq!(window_size(800.0, 500.0), Size::new(760.0, 450.0));
+    }
+
+    #[test]
+    fn long_text_is_shortened_with_an_ellipsis() {
+        assert_eq!(fit("good morning", 20), "good morning");
+        assert_eq!(fit("The market wakes up before the sun does.", 15), "The market wak\u{2026}");
+        assert_eq!(fit("one\n  two", 20), "one two");
+        assert_eq!(fit("كيف حالك اليوم؟", 8), "كيف حال\u{2026}");
+    }
 }
