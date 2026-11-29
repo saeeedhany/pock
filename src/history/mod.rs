@@ -112,6 +112,8 @@ END;
 
 const COLUMNS: &str = "e.id, e.starred, e.origin, e.first_used, e.last_used, e.use_count, e.extra";
 
+const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+
 pub struct Store {
     conn: Connection,
 }
@@ -122,8 +124,20 @@ impl Store {
             std::fs::create_dir_all(dir)?;
         }
         let conn = Connection::open(path)?;
-        conn.pragma_update(None, "journal_mode", "WAL")?;
+        Store::use_wal(&conn)?;
         Store::init(conn)
+    }
+
+    fn use_wal(conn: &Connection) -> Result<(), HistoryError> {
+        let deadline = std::time::Instant::now() + BUSY_WAIT;
+        loop {
+            match conn.pragma_update(None, "journal_mode", "WAL") {
+                Err(rusqlite::Error::SqliteFailure(e, _)) if e.code == rusqlite::ErrorCode::DatabaseBusy && std::time::Instant::now() < deadline => {
+                    std::thread::sleep(std::time::Duration::from_millis(5));
+                }
+                r => return Ok(r?),
+            }
+        }
     }
 
     pub fn open_in_memory() -> Result<Store, HistoryError> {
@@ -131,7 +145,7 @@ impl Store {
     }
 
     fn init(conn: Connection) -> Result<Store, HistoryError> {
-        conn.busy_timeout(std::time::Duration::from_secs(2))?;
+        conn.busy_timeout(BUSY_WAIT)?;
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version > SCHEMA_VERSION {
             return Err(HistoryError::NewerSchema(version));
@@ -387,10 +401,23 @@ mod tests {
 
     #[test]
     fn version_one_opened_by_many_at_once_upgrades_once() {
-        for _ in 0..10 {
+        for _ in 0..60 {
             let dir = tempfile::tempdir().unwrap();
             let path = dir.path().join("history.db");
             version_one_file(&path);
+            let results: Vec<bool> = std::thread::scope(|s| {
+                let handles: Vec<_> = (0..8).map(|_| s.spawn(|| Store::open(&path).is_ok())).collect();
+                handles.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            assert!(results.iter().all(|ok| *ok), "{results:?}");
+        }
+    }
+
+    #[test]
+    fn a_new_file_opened_by_many_at_once_opens_for_all() {
+        for _ in 0..60 {
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("history.db");
             let results: Vec<bool> = std::thread::scope(|s| {
                 let handles: Vec<_> = (0..8).map(|_| s.spawn(|| Store::open(&path).is_ok())).collect();
                 handles.into_iter().map(|h| h.join().unwrap()).collect()
