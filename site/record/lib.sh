@@ -11,7 +11,7 @@ W=1920
 H=1080
 export DISPLAY=:77
 
-DEMO=$(mktemp -d -t pock-demo-XXXXXX)
+DEMO=$(mktemp -d /tmp/pock-demo-XXXXXX)
 DEMO_HOME="$DEMO/pock-demo-home"
 PIDS=()
 FFMPEG_PID=""

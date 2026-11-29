@@ -57,5 +57,12 @@ bash "$REC/record.sh" fonts >/dev/null 2>&1 || fail "record.sh fonts exited non 
 grep -q "0xProto" "$REC/fonts.out" 2>/dev/null || fail "demo terminal font falls back to $(cat "$REC/fonts.out" 2>/dev/null)"
 rm -f "$REC/scenes/fonts.sh" "$REC/fonts.out"
 
+longtmp=$(mktemp -d)/$(printf 'deep%.0s' $(seq 1 25))
+mkdir -p "$longtmp"
+printf '[[ -S "$DEMO/pock.sock" ]] && echo inside >"$REC_DIR/sock.out"\ntrue\n' > "$REC/scenes/longtmp.sh"
+TMPDIR="$longtmp" bash "$REC/record.sh" longtmp >/dev/null 2>&1 || fail "record.sh fails when TMPDIR is a long path"
+grep -q inside "$REC/sock.out" 2>/dev/null || fail "demo daemon socket is outside the demo folder when TMPDIR is a long path"
+rm -rf "$(dirname "$longtmp")" "$REC/scenes/longtmp.sh" "$REC/sock.out"
+
 rm -f "$REC/scenes/broken.sh" "$SITE"/media/smoke.* "$SITE"/media/broken.*
 [[ $fails -eq 0 ]] && echo "harness: ok" || { echo "harness: $fails failed"; exit 1; }
