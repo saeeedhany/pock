@@ -2,3 +2,4 @@
 site/test/node_modules/
 __pycache__/
 .superpowers/
+site/record/out/
