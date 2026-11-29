@@ -37,4 +37,5 @@ tap Escape
 pause 300
 glide 960 900 900
 pause 600
+POSTER_AT=10.2
 clip_stop ocr 160 160 1600 900

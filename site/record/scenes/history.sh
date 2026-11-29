@@ -17,4 +17,5 @@ pause 2600
 typed clear
 tap Return
 pause 700
+POSTER_AT=10.8
 clip_stop history 0 0 1120 630

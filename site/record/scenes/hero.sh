@@ -15,4 +15,5 @@ pause 300
 glide 420 700 900
 click
 pause 700
+POSTER_AT=4.6
 clip_stop hero 90 110 1440 810

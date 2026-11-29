@@ -13,4 +13,5 @@ pause 3000
 typed clear
 tap Return
 pause 700
+POSTER_AT=14.4
 clip_stop cli 0 0 1120 630

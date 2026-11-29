@@ -32,4 +32,5 @@ pause 300
 glide 420 700 800
 click
 pause 600
+POSTER_AT=9.0
 clip_stop follow 90 110 1440 810

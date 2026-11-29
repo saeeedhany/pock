@@ -1,0 +1,7 @@
+{
+  "name": "pock-site-test",
+  "private": true,
+  "type": "module",
+  "scripts": { "test": "node --test" },
+  "devDependencies": { "playwright-core": "1.49.1" }
+}

@@ -28,4 +28,5 @@ pause 300
 glide 420 700 800
 click
 pause 600
+POSTER_AT=5.4
 clip_stop translate 90 0 1440 810

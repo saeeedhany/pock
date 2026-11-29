@@ -19,4 +19,5 @@ for t in blue gruvbox white black; do
   tap super+a
   pause 1700
 done
+POSTER_AT=2.2
 clip_stop themes 0 0 1120 630

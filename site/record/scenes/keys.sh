@@ -25,4 +25,5 @@ pause 300
 glide 420 700 800
 click
 pause 600
+POSTER_AT=5.2
 clip_stop keys 90 40 1440 810
