@@ -31,6 +31,7 @@ cosmic-text = "0.19"
 x11rb = { version = "0.14", features = ["randr", "xinput", "xkb"] }
 
 [dev-dependencies]
+x11rb = { version = "0.14", features = ["randr", "xinput", "xkb", "xtest"] }
 assert_cmd = "2"
 predicates = "3"
 tempfile = "3"

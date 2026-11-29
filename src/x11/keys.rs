@@ -131,6 +131,14 @@ pub fn use_xkb(conn: &impl Connection) -> Result<bool, X11Error> {
     Ok(conn.xkb_use_extension(1, 0)?.reply()?.supported)
 }
 
+pub fn watch_keymap(conn: &impl Connection) -> Result<(), X11Error> {
+    use x11rb::protocol::xkb::{EventType, ID, MapPart, SelectEventsAux};
+    let events = EventType::NEW_KEYBOARD_NOTIFY | EventType::MAP_NOTIFY;
+    let parts = MapPart::KEY_TYPES | MapPart::KEY_SYMS | MapPart::MODIFIER_MAP;
+    conn.xkb_select_events(ID::USE_CORE_KBD.into(), EventType::from(0u16), events, parts, parts, &SelectEventsAux::new())?;
+    Ok(())
+}
+
 pub fn event_group(state: u16) -> u8 {
     match (state >> 13) & 3 {
         1 => 1,

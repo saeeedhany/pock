@@ -159,6 +159,8 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
     let atoms = Atoms::new(conn.as_ref()).map_err(X11Error::from)?.reply().map_err(X11Error::from)?;
     if !x11::use_xkb(conn.as_ref()).unwrap_or(false) {
         eprintln!("pock: warning: no XKB, typing in a second keyboard layout will give first layout letters");
+    } else if let Err(e) = x11::watch_keymap(conn.as_ref()) {
+        eprintln!("pock: warning: keyboard layout changes will need a restart: {e}");
     }
     let control = x11::create_control_window(conn.as_ref(), screen)?;
     let (tx, rx) = channel();
@@ -635,7 +637,7 @@ impl Daemon {
         match ev {
             Event::SelectionRequest(r) => self.clipboard.handle_request(self.conn.as_ref(), &self.atoms, &r)?,
             Event::SelectionClear(c) => self.clipboard.handle_clear(&c),
-            Event::MappingNotify(_) => self.keymap = Keymap::load(self.conn.as_ref())?,
+            Event::MappingNotify(_) | Event::XkbNewKeyboardNotify(_) | Event::XkbMapNotify(_) => self.keymap = Keymap::load(self.conn.as_ref())?,
             Event::Expose(e) if e.window == self.window.id && e.count == 0 => {
                 if let Some(f) = &self.frame {
                     let (w, h) = (f.pixmap.width() as u16, f.pixmap.height() as u16);

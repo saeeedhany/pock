@@ -1155,3 +1155,48 @@ fn ctrl_keys_while_editing_keep_the_popup() {
     xdotool(&["key", "Escape"]);
     assert!(wait_until(500, || viewable_pock_windows() == 0));
 }
+
+fn press_raw(conn: &RustConnection, keycode: u8) {
+    use x11rb::protocol::xtest::ConnectionExt as _;
+    let root = conn.setup().roots[0].root;
+    conn.xtest_fake_input(KEY_PRESS_EVENT, keycode, x11rb::CURRENT_TIME, root, 0, 0, 0).unwrap();
+    conn.xtest_fake_input(KEY_RELEASE_EVENT, keycode, x11rb::CURRENT_TIME, root, 0, 0, 0).unwrap();
+    conn.sync().unwrap();
+}
+
+fn lock_group(conn: &RustConnection, group: x11rb::protocol::xkb::Group) {
+    use x11rb::protocol::xkb::{ConnectionExt as _, ID};
+    x11::use_xkb(conn).unwrap();
+    conn.xkb_latch_lock_state(ID::USE_CORE_KBD.into(), 0u8.into(), 0u8.into(), true, group, 0u8.into(), false, 0).unwrap();
+    conn.sync().unwrap();
+}
+
+fn keycode_of(conn: &RustConnection, keysym: u32) -> u8 {
+    let setup = conn.setup();
+    let (min, max) = (setup.min_keycode, setup.max_keycode);
+    let map = conn.get_keyboard_mapping(min, max - min + 1).unwrap().reply().unwrap();
+    let per = map.keysyms_per_keycode as usize;
+    let i = map.keysyms.chunks(per).position(|k| k[0] == keysym).unwrap();
+    min + i as u8
+}
+
+#[test]
+#[ignore]
+fn typing_in_the_second_layout_gives_its_letters() {
+    let d = Daemon::start();
+    let (conn, _) = connect();
+    assert!(std::process::Command::new("setxkbmap").args(["-layout", "us,ara"]).status().unwrap().success());
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("hello")));
+    xdotool(&["key", "e", "ctrl+w"]);
+    lock_group(&conn, x11rb::protocol::xkb::Group::M2);
+    press_raw(&conn, keycode_of(&conn, 0x68));
+    lock_group(&conn, x11rb::protocol::xkb::Group::M1);
+    xdotool(&["key", "Return"]);
+    let typed = wait_until(8000, || d.history().lines().any(|l| l.split('\t').nth(1) == Some("\u{0627}")));
+    let seen = d.history();
+    xdotool(&["key", "Escape"]);
+    assert!(std::process::Command::new("setxkbmap").args(["-layout", "us"]).status().unwrap().success());
+    assert!(typed, "history: {seen}");
+}
