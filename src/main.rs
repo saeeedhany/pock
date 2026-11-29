@@ -1,6 +1,6 @@
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use pock::app::{self, AppError, Ctx, TranslateOpts};
@@ -9,6 +9,7 @@ use pock::config::{self, Config};
 use pock::engine;
 use pock::history::{Query, Store};
 use pock::output::HistoryFormat;
+use pock::ipc::{self, IpcError, Request, Response};
 use pock::lang;
 
 fn main() -> ExitCode {
@@ -19,6 +20,10 @@ fn main() -> ExitCode {
         Command::Langs { json } => write_langs(json, &mut out).map_err(AppError::from),
         Command::Translate(args) => run_translate(args, &mut out),
         Command::History(args) => run_history(args, &mut out),
+        Command::Daemon => run_daemon(),
+        Command::Popup { text } => run_popup(text),
+        Command::Reload => run_client(&Request::Reload),
+        Command::Quit => run_client(&Request::Quit),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -28,6 +33,45 @@ fn main() -> ExitCode {
             ExitCode::FAILURE
         }
     }
+}
+
+fn reply(r: Response) -> Result<(), AppError> {
+    if r.ok { Ok(()) } else { Err(AppError::Input(r.error.unwrap_or_else(|| "daemon refused the request".to_string()))) }
+}
+
+fn ipc_error(e: IpcError) -> AppError {
+    AppError::Input(e.to_string())
+}
+
+fn run_client(req: &Request) -> Result<(), AppError> {
+    let r = ipc::send(&ipc::socket_path(), req, Duration::from_secs(5)).map_err(ipc_error)?;
+    reply(r)
+}
+
+fn run_popup(text: Option<String>) -> Result<(), AppError> {
+    let socket = ipc::socket_path();
+    let exe = std::env::current_exe()?;
+    ipc::ensure_daemon(&socket, &exe, Duration::from_secs(3)).map_err(ipc_error)?;
+    let r = ipc::send(&socket, &Request::Popup { text }, Duration::from_secs(5)).map_err(ipc_error)?;
+    reply(r)
+}
+
+fn run_daemon() -> Result<(), AppError> {
+    let socket = ipc::socket_path();
+    let server = ipc::Server::bind(&socket).map_err(ipc_error)?;
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let guard = server.spawn(move |req| match req {
+        Request::Quit => {
+            let _ = tx.send(());
+            Response::ok()
+        }
+        Request::Ping => Response::ok(),
+        _ => Response::error("not implemented yet"),
+    });
+    let _ = rx.recv();
+    std::thread::sleep(Duration::from_millis(20));
+    drop(guard);
+    Ok(())
 }
 
 fn now() -> i64 {

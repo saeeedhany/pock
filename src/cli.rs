@@ -11,6 +11,17 @@ pub struct Cli {
 pub enum Command {
     #[command(about = "Translate text from arguments or stdin")]
     Translate(TranslateArgs),
+    #[command(about = "Run the background daemon that shows popups")]
+    Daemon,
+    #[command(about = "Show the popup for the current selection")]
+    Popup {
+        #[arg(long, help = "Translate this text instead of the selection")]
+        text: Option<String>,
+    },
+    #[command(about = "Reload the daemon's configuration")]
+    Reload,
+    #[command(about = "Stop the daemon")]
+    Quit,
     #[command(about = "Browse and manage translation history")]
     History(HistoryArgs),
     #[command(about = "List supported languages")]
