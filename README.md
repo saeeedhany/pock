@@ -2,7 +2,7 @@
 
 A fast translator for X11 desktops like dwm, i3 and bspwm.
 
-Select text in any program, press your shortcut, and a popup next to the mouse shows the translation. It can also read text you cannot select, such as labels, menus and text inside images. pock is also a command line translator that works in pipes and scripts, with automatic fallback between engines and a searchable local history. The archive window comes next.
+Select text in any program, press your shortcut, and a popup next to the mouse shows the translation. It can also read text you cannot select, such as labels, menus and text inside images. pock is also a command line translator that works in pipes and scripts, with automatic fallback between engines and a searchable local history.
 
 ## Install
 
@@ -238,6 +238,25 @@ Formats:
 2. `--tsv`: a header line and every field, with tabs, newlines and backslashes escaped as `\t`, `\n` and `\\`.
 3. `--csv`: the same columns as standard CSV.
 4. `--json`: an array with every stored detail.
+
+## Archive
+
+```sh
+pock archive
+```
+
+opens a window to browse the history: a search box on top (results change as you type, with the same matching as `pock history --search`), the list on the left and the full entry on the right. It is its own window with the class `pock`, so you can float it or give it a tag in dwm, and it needs no daemon. Its colours and font come from the same settings as the popup.
+
+Keys:
+
+1. `/` search, `Enter` or `Escape` to leave the search box.
+2. `j` and `k` (or the arrows) move, `g` and `G` jump to the top and the bottom.
+3. `s` stars or unstars. With Anki turned on, a star sends the word to Anki, the same as in the popup.
+4. `y` copies the translation, `Y` the source.
+5. `d` deletes, and `u` brings it back within 10 seconds.
+6. `Escape` clears the search, or closes the window when the search is empty. `q` closes it too.
+
+Copied text stays on the clipboard while the window is open; after it closes, it stays only if you run a clipboard manager.
 
 ## Anki
 

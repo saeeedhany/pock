@@ -21,6 +21,7 @@ fn main() -> ExitCode {
         Command::Translate(args) => run_translate(args, &mut out),
         Command::History(args) => run_history(args, &mut out),
         Command::Anki { command } => run_anki(command, &mut out),
+        Command::Archive => run_archive(),
         Command::Daemon => run_daemon(),
         Command::Popup { text } => run_popup(text),
         Command::Ocr { print } => run_ocr(print, &mut out),
@@ -71,6 +72,14 @@ fn run_ocr(print: bool, out: &mut impl Write) -> Result<(), AppError> {
         writeln!(out, "{text}")?;
     }
     Ok(())
+}
+
+fn run_archive() -> Result<(), AppError> {
+    let config = load_config()?;
+    if !config.history.enabled {
+        return Err(AppError::Input("the history is off; set enabled = true under [history] in ~/.config/pock/config.toml".to_string()));
+    }
+    pock::archive::run(config).map_err(AppError::Input)
 }
 
 fn run_daemon() -> Result<(), AppError> {

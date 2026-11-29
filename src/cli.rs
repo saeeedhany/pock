@@ -31,6 +31,8 @@ pub enum Command {
     Quit,
     #[command(about = "Browse and manage translation history")]
     History(HistoryArgs),
+    #[command(about = "Open a window to search, read, star and delete your history")]
+    Archive,
     #[command(about = "Send starred translations to Anki")]
     Anki {
         #[command(subcommand)]

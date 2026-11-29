@@ -151,6 +151,10 @@ impl Archive {
         self.notice = Some(notice);
     }
 
+    pub fn notify(&mut self, notice: String) {
+        self.notice = Some(notice);
+    }
+
     pub fn due(&mut self, id: i64) -> Vec<Effect> {
         match &self.held {
             Some(h) if h.entry.id == id => {
