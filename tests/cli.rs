@@ -54,3 +54,131 @@ fn invalid_utf8_stdin_is_an_error() {
     let d = tempfile::tempdir().unwrap();
     pock(&d).arg("translate").write_stdin(vec![0xff, 0xfe, 0x41]).assert().code(1).stderr(contains("UTF-8"));
 }
+
+fn seed(d: &tempfile::TempDir) {
+    let store = pock::history::Store::open(&d.path().join("data/pock/history.db")).unwrap();
+    let t = pock::model::Translation {
+        source_text: "line one\nline two".into(),
+        text: "سطر\tواحد".into(),
+        source_lang: "en".into(),
+        target_lang: "ar".into(),
+        engine: "google".into(),
+        ..Default::default()
+    };
+    store.record(&t, pock::history::Origin::Cli, 1_700_000_000).unwrap();
+}
+
+fn stdout(c: &mut Command) -> String {
+    String::from_utf8(c.assert().success().get_output().stdout.clone()).unwrap()
+}
+
+#[test]
+fn empty_history_lists_nothing() {
+    let d = tempfile::tempdir().unwrap();
+    pock(&d).args(["history", "list"]).assert().success().stdout("");
+}
+
+#[test]
+fn plain_is_single_line() {
+    let d = tempfile::tempdir().unwrap();
+    seed(&d);
+    let out = stdout(pock(&d).arg("history"));
+    assert_eq!(out.lines().count(), 1);
+    assert_eq!(out, "1\tline one line two\tسطر واحد\n");
+}
+
+#[test]
+fn tsv_round_trips_whitespace() {
+    let d = tempfile::tempdir().unwrap();
+    seed(&d);
+    let out = stdout(pock(&d).args(["history", "list", "--tsv"]));
+    let mut lines = out.lines();
+    assert_eq!(lines.next().unwrap(), "id\tlast_used\tfrom\tto\tstarred\tsource\ttranslation");
+    let row: Vec<&str> = lines.next().unwrap().split('\t').collect();
+    assert_eq!(row.len(), 7);
+    assert_eq!(row[5], "line one\\nline two");
+    assert_eq!(row[6], "سطر\\tواحد");
+    assert!(row[1].starts_with("2023-11-1"));
+}
+
+#[test]
+fn json_parses() {
+    let d = tempfile::tempdir().unwrap();
+    seed(&d);
+    let v: serde_json::Value = serde_json::from_str(&stdout(pock(&d).args(["history", "list", "--json"]))).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), 1);
+    assert_eq!(v[0]["use_count"], 1);
+    assert_eq!(v[0]["source_text"], "line one\nline two");
+}
+
+#[test]
+fn csv_has_header() {
+    let d = tempfile::tempdir().unwrap();
+    seed(&d);
+    let out = stdout(pock(&d).args(["history", "list", "--csv"]));
+    assert!(out.starts_with("id,last_used,from,to,starred,source,translation\n"));
+    assert!(out.contains("\"line one\nline two\""));
+}
+
+#[test]
+fn export_defaults_to_json() {
+    let d = tempfile::tempdir().unwrap();
+    seed(&d);
+    let v: serde_json::Value = serde_json::from_str(&stdout(pock(&d).args(["history", "export"]))).unwrap();
+    assert_eq!(v.as_array().unwrap().len(), 1);
+    assert!(stdout(pock(&d).args(["history", "export", "--format", "tsv"])).starts_with("id\t"));
+}
+
+#[test]
+fn search_filter() {
+    let d = tempfile::tempdir().unwrap();
+    seed(&d);
+    pock(&d).args(["history", "list", "--search", "line"]).assert().success().stdout(contains("line one"));
+    pock(&d).args(["history", "--search", "nothing"]).assert().success().stdout("");
+    pock(&d).args(["history", "--from", "ar"]).assert().success().stdout("");
+    pock(&d).args(["history", "--to", "Arabic"]).assert().success().stdout(contains("line one"));
+}
+
+#[test]
+fn date_filters() {
+    let d = tempfile::tempdir().unwrap();
+    seed(&d);
+    pock(&d).args(["history", "--since", "2030-01-01"]).assert().success().stdout("");
+    pock(&d).args(["history", "--until", "2030-01-01"]).assert().success().stdout(contains("line one"));
+    pock(&d).args(["history", "--since", "yesterday"]).assert().code(1).stderr(contains("YYYY-MM-DD"));
+}
+
+#[test]
+fn star_and_filter() {
+    let d = tempfile::tempdir().unwrap();
+    seed(&d);
+    pock(&d).args(["history", "--starred"]).assert().success().stdout("");
+    pock(&d).args(["history", "star", "1"]).assert().success();
+    assert_eq!(stdout(pock(&d).args(["history", "--starred"])).lines().count(), 1);
+    pock(&d).args(["history", "star", "1", "--off"]).assert().success();
+    pock(&d).args(["history", "--starred"]).assert().success().stdout("");
+}
+
+#[test]
+fn missing_id() {
+    let d = tempfile::tempdir().unwrap();
+    pock(&d).args(["history", "delete", "42"]).assert().code(1).stderr(contains("no entry with id 42"));
+    pock(&d).args(["history", "star", "42"]).assert().code(1).stderr(contains("no entry with id 42"));
+}
+
+#[test]
+fn delete_removes() {
+    let d = tempfile::tempdir().unwrap();
+    seed(&d);
+    pock(&d).args(["history", "delete", "1"]).assert().success();
+    pock(&d).arg("history").assert().success().stdout("");
+}
+
+#[test]
+fn clear_needs_yes() {
+    let d = tempfile::tempdir().unwrap();
+    seed(&d);
+    pock(&d).args(["history", "clear"]).assert().code(1).stderr(contains("--yes"));
+    pock(&d).args(["history", "clear", "--yes"]).assert().success().stdout(contains("deleted 1 entry"));
+    pock(&d).args(["history", "clear"]).assert().success().stdout(contains("history is empty"));
+}

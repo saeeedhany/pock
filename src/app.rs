@@ -2,9 +2,9 @@ use std::io::Write;
 
 use crate::config::{Config, ConfigError};
 use crate::engine::{Chain, ChainError};
-use crate::history::{HistoryError, Origin, Store};
+use crate::history::{HistoryError, Origin, Query, Store};
 use crate::lang;
-use crate::output;
+use crate::output::{self, HistoryFormat};
 use crate::route;
 
 pub const MAX_INPUT_BYTES: usize = 100_000;
@@ -87,6 +87,51 @@ pub fn translate(input: &str, opts: &TranslateOpts, ctx: &Ctx, out: &mut dyn Wri
         output::write_translation(out, &t, opts.json)?;
     }
     Ok(())
+}
+
+fn missing(id: i64) -> AppError {
+    AppError::Input(format!("no entry with id {id}"))
+}
+
+pub fn history_list(q: &Query, format: HistoryFormat, store: &Store, out: &mut dyn Write) -> Result<(), AppError> {
+    let entries = store.search(q)?;
+    output::write_history(out, &entries, format)?;
+    Ok(())
+}
+
+pub fn history_star(id: i64, on: bool, store: &Store) -> Result<(), AppError> {
+    if store.set_starred(id, on)? { Ok(()) } else { Err(missing(id)) }
+}
+
+pub fn history_delete(id: i64, store: &Store) -> Result<(), AppError> {
+    if store.delete(id)? { Ok(()) } else { Err(missing(id)) }
+}
+
+fn entries_word(n: usize) -> &'static str {
+    if n == 1 { "entry" } else { "entries" }
+}
+
+pub fn history_clear(yes: bool, store: &Store, out: &mut dyn Write) -> Result<(), AppError> {
+    let n = store.count()?;
+    if n == 0 {
+        writeln!(out, "history is empty")?;
+        return Ok(());
+    }
+    if !yes {
+        return Err(AppError::Input(format!("this deletes all {n} {}, run again with --yes", entries_word(n))));
+    }
+    let deleted = store.clear()?;
+    writeln!(out, "deleted {deleted} {}", entries_word(deleted))?;
+    Ok(())
+}
+
+pub fn parse_day(value: &str, end_of_day: bool) -> Result<i64, AppError> {
+    let format = time::macros::format_description!("[year]-[month]-[day]");
+    let date = time::Date::parse(value.trim(), &format)
+        .map_err(|_| AppError::Input(format!("invalid date: {value} (use YYYY-MM-DD)")))?;
+    let clock = if end_of_day { time::Time::from_hms(23, 59, 59).unwrap_or(time::Time::MIDNIGHT) } else { time::Time::MIDNIGHT };
+    let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
+    Ok(time::PrimitiveDateTime::new(date, clock).assume_offset(offset).unix_timestamp())
 }
 
 #[cfg(test)]

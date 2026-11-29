@@ -4,10 +4,11 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use pock::app::{self, AppError, Ctx, TranslateOpts};
-use pock::cli::{Cli, Command, TranslateArgs};
+use pock::cli::{Cli, Command, ExportFormat, HistoryArgs, HistoryCommand, ListArgs, TranslateArgs};
 use pock::config::{self, Config};
 use pock::engine;
-use pock::history::Store;
+use pock::history::{Query, Store};
+use pock::output::HistoryFormat;
 use pock::lang;
 
 fn main() -> ExitCode {
@@ -17,6 +18,7 @@ fn main() -> ExitCode {
     let result = match cli.command {
         Command::Langs { json } => write_langs(json, &mut out).map_err(AppError::from),
         Command::Translate(args) => run_translate(args, &mut out),
+        Command::History(args) => run_history(args, &mut out),
     };
     match result {
         Ok(()) => ExitCode::SUCCESS,
@@ -78,6 +80,49 @@ fn run_translate(args: TranslateArgs, out: &mut dyn Write) -> Result<(), AppErro
     let ctx = Ctx { config: &config, chain: &chain, store: store.as_ref(), now: now() };
     let stderr = std::io::stderr();
     app::translate(&input, &opts, &ctx, out, &mut stderr.lock())
+}
+
+fn list_query(args: &ListArgs) -> Result<Query, AppError> {
+    Ok(Query {
+        text: args.search.clone(),
+        from: args.from.as_deref().map(app::language_flag).transpose()?,
+        to: args.to.as_deref().map(app::language_flag).transpose()?,
+        starred_only: args.starred,
+        since: args.since.as_deref().map(|d| app::parse_day(d, false)).transpose()?,
+        until: args.until.as_deref().map(|d| app::parse_day(d, true)).transpose()?,
+        limit: (args.limit > 0).then_some(args.limit),
+    })
+}
+
+fn list_format(args: &ListArgs) -> HistoryFormat {
+    if args.json {
+        HistoryFormat::Json
+    } else if args.tsv {
+        HistoryFormat::Tsv
+    } else if args.csv {
+        HistoryFormat::Csv
+    } else {
+        HistoryFormat::Plain
+    }
+}
+
+fn run_history(args: HistoryArgs, out: &mut dyn Write) -> Result<(), AppError> {
+    let store = Store::open(&config::history_path())?;
+    match args.command {
+        None => app::history_list(&list_query(&args.list)?, list_format(&args.list), &store, out),
+        Some(HistoryCommand::List(list)) => app::history_list(&list_query(&list)?, list_format(&list), &store, out),
+        Some(HistoryCommand::Star { id, off }) => app::history_star(id, !off, &store),
+        Some(HistoryCommand::Delete { id }) => app::history_delete(id, &store),
+        Some(HistoryCommand::Clear { yes }) => app::history_clear(yes, &store, out),
+        Some(HistoryCommand::Export { format }) => {
+            let format = match format {
+                ExportFormat::Json => HistoryFormat::Json,
+                ExportFormat::Tsv => HistoryFormat::Tsv,
+                ExportFormat::Csv => HistoryFormat::Csv,
+            };
+            app::history_list(&Query::default(), format, &store, out)
+        }
+    }
 }
 
 fn write_langs(json: bool, out: &mut dyn Write) -> std::io::Result<()> {

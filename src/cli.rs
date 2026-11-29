@@ -11,6 +11,8 @@ pub struct Cli {
 pub enum Command {
     #[command(about = "Translate text from arguments or stdin")]
     Translate(TranslateArgs),
+    #[command(about = "Browse and manage translation history")]
+    History(HistoryArgs),
     #[command(about = "List supported languages")]
     Langs {
         #[arg(long, help = "Print as JSON")]
@@ -34,4 +36,68 @@ pub struct TranslateArgs {
     pub lines: bool,
     #[arg(long, help = "Do not save to history")]
     pub no_history: bool,
+}
+
+#[derive(Debug, Args)]
+#[command(args_conflicts_with_subcommands = true)]
+pub struct HistoryArgs {
+    #[command(subcommand)]
+    pub command: Option<HistoryCommand>,
+    #[command(flatten)]
+    pub list: ListArgs,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum HistoryCommand {
+    #[command(about = "List or search history (the default)")]
+    List(ListArgs),
+    #[command(about = "Star or unstar an entry")]
+    Star {
+        id: i64,
+        #[arg(long, help = "Remove the star")]
+        off: bool,
+    },
+    #[command(about = "Delete an entry")]
+    Delete { id: i64 },
+    #[command(about = "Delete every entry")]
+    Clear {
+        #[arg(long, help = "Confirm deleting everything")]
+        yes: bool,
+    },
+    #[command(about = "Print the whole history")]
+    Export {
+        #[arg(long, value_enum, default_value = "json")]
+        format: ExportFormat,
+    },
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum ExportFormat {
+    Json,
+    Tsv,
+    Csv,
+}
+
+#[derive(Debug, Args, Default)]
+pub struct ListArgs {
+    #[arg(long, value_name = "TEXT", help = "Search source and translation")]
+    pub search: Option<String>,
+    #[arg(long, value_name = "LANG", help = "Only entries translated from this language")]
+    pub from: Option<String>,
+    #[arg(long, value_name = "LANG", help = "Only entries translated to this language")]
+    pub to: Option<String>,
+    #[arg(long, help = "Only starred entries")]
+    pub starred: bool,
+    #[arg(long, value_name = "YYYY-MM-DD", help = "Only entries used on or after this day")]
+    pub since: Option<String>,
+    #[arg(long, value_name = "YYYY-MM-DD", help = "Only entries used on or before this day")]
+    pub until: Option<String>,
+    #[arg(long, value_name = "N", default_value_t = 50, help = "Maximum entries, 0 for all")]
+    pub limit: usize,
+    #[arg(long, group = "format", help = "Print as JSON")]
+    pub json: bool,
+    #[arg(long, group = "format", help = "Print as TSV")]
+    pub tsv: bool,
+    #[arg(long, group = "format", help = "Print as CSV")]
+    pub csv: bool,
 }
