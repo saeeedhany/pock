@@ -18,6 +18,7 @@ const BUTTON_PAD_Y: f32 = 5.0;
 const SECTION_GAP: f32 = 10.0;
 const PIN_RADIUS: f32 = 3.5;
 const PIN_ROOM: f32 = 12.0;
+const CARET_W: f32 = 2.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -52,6 +53,7 @@ enum Item {
     Text { block: Block, x: f32, y: f32 },
     Divider { y: f32 },
     Highlight { rect: Rect, color: Color },
+    Bar { rect: Rect, color: Color },
 }
 
 struct Style<'a> {
@@ -151,7 +153,7 @@ impl Renderer {
 
         let header_left = format!(
             "{}  \u{2192}  {}",
-            source_lang.as_deref().map_or_else(|| if popup.phase == Phase::Loading { "Detecting".to_string() } else { "Auto".to_string() }, lang_name),
+            source_lang.as_deref().map_or_else(|| if matches!(popup.phase, Phase::Loading | Phase::Reading) { "Detecting".to_string() } else { "Auto".to_string() }, lang_name),
             target_lang.as_deref().map_or_else(|| "Auto".to_string(), lang_name)
         );
         let small = (fs * 0.8).max(6.0);
@@ -169,7 +171,25 @@ impl Renderer {
             (*y - h - gap, *y - gap)
         };
 
-        if !popup.source_text.is_empty() {
+        if let Some(line) = &popup.edit {
+            let align = align_for(lang::detect(line).as_deref().unwrap_or("en"));
+            let b = self.block(line, &style(fs, theme.foreground, align));
+            let line_h = (fs * 1.35).ceil();
+            let (caret_x, caret_y) = match b.buffer.layout_runs().last() {
+                Some(run) if align == Align::Right => (pad + content_w - run.line_w - CARET_W - 1.0, run.line_top),
+                Some(run) => (pad + run.line_w + 1.0, run.line_top),
+                None if align == Align::Right => (pad + content_w - CARET_W, 0.0),
+                None => (pad, 0.0),
+            };
+            items.push(Item::Bar { rect: Rect { x: caret_x, y: y + caret_y, w: CARET_W, h: line_h }, color: theme.accent });
+            let h = b.height.max(line_h);
+            items.push(Item::Text { block: b, x: pad, y });
+            y += h + 4.0;
+            let b = self.block("Enter translate, Escape cancel", &style(fs * 0.8, theme.dim, Align::Left));
+            push(&mut items, &mut y, b, 8.0);
+            items.push(Item::Divider { y });
+            y += 1.0 + SECTION_GAP;
+        } else if !popup.source_text.is_empty() {
             let mut st = style(fs, theme.dim, align_for(source_lang.as_deref().unwrap_or("en")));
             st.max_lines = Some(SOURCE_MAX_LINES);
             let b = self.block(&preview(&popup.source_text), &st);
@@ -203,10 +223,14 @@ impl Renderer {
                     let b = self.block("Translating\u{2026}", &style(fs, theme.dim, Align::Left));
                     span = push(&mut items, &mut y, b, 4.0);
                 }
+                Phase::Reading => {
+                    let b = self.block("Reading text\u{2026}", &style(fs, theme.dim, Align::Left));
+                    span = push(&mut items, &mut y, b, 4.0);
+                }
                 Phase::Failed(message) => {
                     let b = self.block(message, &style(fs, theme.foreground, Align::Left));
                     span = push(&mut items, &mut y, b, 4.0);
-                    let hint = format!("Press {} to retry", keys.retry);
+                    let hint = if popup.source_text.is_empty() { format!("Press {} to type the text", keys.edit) } else { format!("Press {} to retry", keys.retry) };
                     let b = self.block(&hint, &style(fs * 0.9, theme.dim, Align::Left));
                     push(&mut items, &mut y, b, 4.0);
                 }
@@ -328,6 +352,13 @@ impl Renderer {
                     let r = Rect { y: body_top + rect.y - scroll, ..*rect };
                     if let Some(path) = rounded_rect(r.x, r.y.max(clip.0), r.w, (r.y + r.h).min(clip.1) - r.y.max(clip.0), 5.0) {
                         pixmap.fill_path(&path, &paint(*color), tiny_skia::FillRule::Winding, Transform::identity(), None);
+                    }
+                }
+                Item::Bar { rect, color } => {
+                    let top = (body_top + rect.y - scroll).max(clip.0);
+                    let bottom = (body_top + rect.y + rect.h - scroll).min(clip.1);
+                    if bottom > top {
+                        fill_rect(&mut pixmap, rect.x, top, rect.w, bottom - top, *color);
                     }
                 }
                 Item::Text { block, x, y } => {
@@ -484,7 +515,7 @@ mod tests {
     }
 
     fn popup(source: &str, phase: Phase) -> Popup {
-        Popup { id: 1, source_text: source.into(), source: None, target: None, phase, expanded: false, picker: None, scroll: 0.0, notice: None, pinned: false }
+        Popup { id: 1, source_text: source.into(), source: None, target: None, phase, expanded: false, picker: None, scroll: 0.0, notice: None, pinned: false, origin: crate::history::Origin::Popup, edit: None }
     }
 
     fn ready(source: &str, text: &str, sl: &str, tl: &str) -> Popup {
@@ -543,6 +574,29 @@ mod tests {
         let pinned = draw(&mut r, &c, &t, &p, 600, false);
         assert!(accent_in_header(&pinned) >= 20, "{}", accent_in_header(&pinned));
         assert!(accent_in_header(&pinned) > accent_in_header(&plain) + 15);
+    }
+
+    #[test]
+    fn reading_shows_label() {
+        let (mut r, c, t) = setup();
+        let reading = draw(&mut r, &c, &t, &popup("", Phase::Reading), 600, false);
+        let loading = draw(&mut r, &c, &t, &popup("", Phase::Loading), 600, false);
+        assert_ne!(reading.pixmap.data(), loading.pixmap.data());
+    }
+
+    #[test]
+    fn edit_line_draws_caret() {
+        let (mut r, c, t) = setup();
+        let mut p = ready("hello", "مرحبا", "en", "ar");
+        let band = |f: &Frame| count_color(f, c.popup.padding + 20.0, f.translation_span.0 - 8.0, t.accent);
+        let plain = draw(&mut r, &c, &t, &p, 600, false);
+        p.edit = Some("hello".into());
+        let editing = draw(&mut r, &c, &t, &p, 600, false);
+        assert!(band(&editing) >= 20, "{}", band(&editing));
+        assert!(band(&editing) > band(&plain) + 15);
+        p.edit = Some(String::new());
+        let empty = draw(&mut r, &c, &t, &p, 600, false);
+        assert!(band(&empty) >= 20, "{}", band(&empty));
     }
 
     #[test]
@@ -618,7 +672,7 @@ mod tests {
     #[test]
     fn every_phase_renders() {
         let (mut r, c, t) = setup();
-        for phase in [Phase::Empty, Phase::Loading, Phase::Failed("all engines failed".into())] {
+        for phase in [Phase::Empty, Phase::Loading, Phase::Reading, Phase::Failed("all engines failed".into())] {
             let f = draw(&mut r, &c, &t, &popup("hello", phase.clone()), 600, true);
             let (y0, y1) = f.translation_span;
             assert!(ink_columns(&f, y0, y1).0 != u32::MAX, "{phase:?}");
@@ -688,7 +742,13 @@ mod tests {
         let mut pinned = ar.clone();
         pinned.pinned = true;
         let failed = popup("good morning", Phase::Failed("all engines failed: google: timed out; mymemory: timed out".into()));
-        for (name, p) in [("en_ar", &en), ("ar_en", &ar), ("picker", &picker), ("pinned", &pinned), ("failed", &failed)] {
+        let reading = popup("", Phase::Reading);
+        let mut editing = ready("Good mornng", "صباح الخير", "en", "ar");
+        editing.edit = Some("Good morning".into());
+        let mut editing_ar = ready("صباح", "morning", "ar", "en");
+        editing_ar.edit = Some("صباح الخير".into());
+        let no_text = popup("", Phase::Failed("No text found here".into()));
+        for (name, p) in [("en_ar", &en), ("ar_en", &ar), ("picker", &picker), ("pinned", &pinned), ("failed", &failed), ("reading", &reading), ("editing", &editing), ("editing_ar", &editing_ar), ("no_text", &no_text)] {
             r.render(p, &theme, &config.popup, &config.keys, 700, true).pixmap.save_png(dir.join(format!("{name}.png"))).unwrap();
         }
         let mut expanded = en.clone();

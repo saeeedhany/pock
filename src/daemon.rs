@@ -12,7 +12,7 @@ use x11rb::rust_connection::RustConnection;
 use crate::app::MAX_INPUT_BYTES;
 use crate::config::{self, Config};
 use crate::engine::{self, Chain};
-use crate::history::{Origin, Store};
+use crate::history::Store;
 use crate::ipc::{Request, Response, Server};
 use crate::model::Translation;
 use crate::popup::render::{Frame, Renderer, hit, to_bgra};
@@ -333,11 +333,11 @@ impl Daemon {
                     }
                 });
             }
-            Effect::Record(t) => {
+            Effect::Record(t, origin) => {
                 if self.settings.config.history.enabled
                     && let Some(store) = &self.store
                 {
-                    store.record(&t, Origin::Popup, now()).map_err(|e| DaemonError::Other(e.to_string()))?;
+                    store.record(&t, origin, now()).map_err(|e| DaemonError::Other(e.to_string()))?;
                 }
             }
             Effect::Copy(text) => self.clipboard.take(self.conn.as_ref(), self.control, &self.atoms, text)?,

@@ -1,9 +1,11 @@
 use crate::app::MAX_INPUT_BYTES;
+use crate::history::Origin;
 use crate::lang::{self, LangInfo};
 use crate::model::Translation;
 
 pub const SCROLL_STEP: f32 = 48.0;
 const PICKER_LIMIT: usize = 8;
+pub const NO_TEXT: &str = "No text found here";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
@@ -25,6 +27,7 @@ pub enum Action {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Phase {
     Empty,
+    Reading,
     Loading,
     Ready(Box<Translation>),
     Failed(String),
@@ -64,6 +67,7 @@ pub enum PickerInput {
     Down,
     Enter,
     Cancel,
+    Clear,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -78,12 +82,14 @@ pub struct Popup {
     pub scroll: f32,
     pub notice: Option<String>,
     pub pinned: bool,
+    pub origin: Origin,
+    pub edit: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Effect {
     Translate { id: u64, text: String, source: Option<String>, target: Option<String> },
-    Record(Translation),
+    Record(Translation, Origin),
     Copy(String),
     Speak { text: String, lang: String },
     Close,
@@ -107,35 +113,106 @@ impl Controller {
         self.next_id
     }
 
-    fn new_popup(&mut self, text: String, source: Option<String>, target: Option<String>, phase: Phase) -> &mut Popup {
+    fn new_popup(&mut self, text: String, source: Option<String>, target: Option<String>, phase: Phase, origin: Origin) -> &mut Popup {
         let id = self.fresh_id();
-        self.popup.insert(Popup { id, source_text: text, source, target, phase, expanded: false, picker: None, scroll: 0.0, notice: None, pinned: false })
+        self.popup.insert(Popup {
+            id,
+            source_text: text,
+            source,
+            target,
+            phase,
+            expanded: false,
+            picker: None,
+            scroll: 0.0,
+            notice: None,
+            pinned: false,
+            origin,
+            edit: None,
+        })
     }
 
     fn start(&mut self, text: String, source: Option<String>, target: Option<String>) -> Vec<Effect> {
-        let p = self.new_popup(text.clone(), source.clone(), target.clone(), Phase::Loading);
+        let origin = self.popup.as_ref().map_or(Origin::Popup, |p| p.origin);
+        self.start_as(text, source, target, origin)
+    }
+
+    fn start_as(&mut self, text: String, source: Option<String>, target: Option<String>, origin: Origin) -> Vec<Effect> {
+        let p = self.new_popup(text.clone(), source.clone(), target.clone(), Phase::Loading, origin);
         vec![Effect::Translate { id: p.id, text, source, target }, Effect::Redraw]
+    }
+
+    pub fn reading(&mut self) -> Vec<Effect> {
+        self.new_popup(String::new(), None, None, Phase::Reading, Origin::Ocr);
+        vec![Effect::Redraw]
+    }
+
+    pub fn recognized(&mut self, id: u64, result: Result<String, String>) -> Vec<Effect> {
+        let Some(p) = self.popup.as_mut().filter(|p| p.id == id && p.phase == Phase::Reading) else {
+            return Vec::new();
+        };
+        let text = match result {
+            Ok(t) => t.trim().to_string(),
+            Err(m) => {
+                p.phase = Phase::Failed(m);
+                return vec![Effect::Redraw];
+            }
+        };
+        if text.is_empty() {
+            p.phase = Phase::Failed(NO_TEXT.to_string());
+            return vec![Effect::Redraw];
+        }
+        if text.len() > MAX_INPUT_BYTES {
+            p.source_text = text.chars().take(240).collect();
+            p.phase = Phase::Failed(format!("text too long ({} bytes, limit {MAX_INPUT_BYTES})", text.len()));
+            return vec![Effect::Redraw];
+        }
+        p.source_text = text.clone();
+        p.phase = Phase::Loading;
+        vec![Effect::Translate { id, text, source: None, target: None }, Effect::Redraw]
+    }
+
+    pub fn edit_input(&mut self, input: PickerInput) -> Vec<Effect> {
+        let Some(p) = self.popup.as_mut() else { return Vec::new() };
+        let Some(line) = p.edit.as_mut() else { return Vec::new() };
+        match input {
+            PickerInput::Char(c) => line.push(c),
+            PickerInput::Backspace => {
+                line.pop();
+            }
+            PickerInput::Clear => line.clear(),
+            PickerInput::Cancel => p.edit = None,
+            PickerInput::Up | PickerInput::Down => return Vec::new(),
+            PickerInput::Enter => {
+                let text = line.trim().to_string();
+                if text.is_empty() || text.len() > MAX_INPUT_BYTES {
+                    return Vec::new();
+                }
+                let target = p.target.clone();
+                return self.start(text, None, target);
+            }
+        }
+        vec![Effect::Redraw]
     }
 
     pub fn open(&mut self, text: Option<String>) -> Vec<Effect> {
         let text = text.map(|t| t.trim().to_string()).unwrap_or_default();
         if text.is_empty() {
-            self.new_popup(String::new(), None, None, Phase::Empty);
+            self.new_popup(String::new(), None, None, Phase::Empty, Origin::Popup);
             return vec![Effect::Redraw];
         }
         if text.len() > MAX_INPUT_BYTES {
             let message = format!("selection too long ({} bytes, limit {MAX_INPUT_BYTES})", text.len());
             let preview: String = text.chars().take(240).collect();
-            self.new_popup(preview, None, None, Phase::Failed(message));
+            self.new_popup(preview, None, None, Phase::Failed(message), Origin::Popup);
             return vec![Effect::Redraw];
         }
         if let Some(last) = self.last.clone()
             && last.source_text.trim() == text
         {
-            self.new_popup(text, None, None, Phase::Ready(Box::new(last.clone())));
-            return vec![Effect::Record(last), Effect::Redraw];
+            self.new_popup(text, None, None, Phase::Ready(Box::new(last.clone())), Origin::Popup);
+            return vec![Effect::Record(last, Origin::Popup), Effect::Redraw];
         }
-        self.start(text, None, None)
+        self.start_as(text, None, None, Origin::Popup)
     }
 
     pub fn translated(&mut self, id: u64, result: Result<Translation, String>) -> Vec<Effect> {
@@ -147,7 +224,7 @@ impl Controller {
             Ok(t) => {
                 p.phase = Phase::Ready(Box::new(t.clone()));
                 self.last = Some(t.clone());
-                vec![Effect::Record(t), Effect::Redraw]
+                vec![Effect::Record(t, p.origin), Effect::Redraw]
             }
             Err(m) => {
                 p.phase = Phase::Failed(m);
@@ -165,9 +242,10 @@ impl Controller {
 
     pub fn action(&mut self, a: Action) -> Vec<Effect> {
         let Some(p) = self.popup.as_mut() else { return Vec::new() };
-        if p.picker.is_some() {
+        if p.picker.is_some() || p.edit.is_some() {
             if a == Action::Close {
                 p.picker = None;
+                p.edit = None;
                 return vec![Effect::Redraw];
             }
             return Vec::new();
@@ -224,7 +302,13 @@ impl Controller {
                 self.popup = None;
                 vec![Effect::Close]
             }
-            Action::Edit => Vec::new(),
+            Action::Edit => {
+                if p.phase == Phase::Reading {
+                    return Vec::new();
+                }
+                p.edit = Some(p.source_text.clone());
+                vec![Effect::Redraw]
+            }
             Action::TogglePin => {
                 p.pinned = !p.pinned;
                 vec![Effect::Redraw]
@@ -243,6 +327,10 @@ impl Controller {
             }
             PickerInput::Backspace => {
                 picker.query.pop();
+                picker.selected = 0;
+            }
+            PickerInput::Clear => {
+                picker.query.clear();
                 picker.selected = 0;
             }
             PickerInput::Up => picker.selected = picker.selected.saturating_sub(1),
@@ -346,7 +434,7 @@ mod tests {
         let mut c = Controller::default();
         c.open(Some("hello".into()));
         let t = ready("hello", "en", "ar");
-        assert_eq!(c.translated(1, Ok(t.clone())), vec![Effect::Record(t.clone()), Effect::Redraw]);
+        assert_eq!(c.translated(1, Ok(t.clone())), vec![Effect::Record(t.clone(), Origin::Popup), Effect::Redraw]);
         assert_eq!(c.popup().unwrap().phase, Phase::Ready(Box::new(t)));
     }
 
@@ -536,7 +624,7 @@ mod tests {
     fn reopening_same_text_records_again() {
         let mut c = ready_controller();
         let e = c.open(Some("hello".into()));
-        assert!(e.iter().any(|x| matches!(x, Effect::Record(t) if t.source_text == "hello")));
+        assert!(e.iter().any(|x| matches!(x, Effect::Record(t, Origin::Popup) if t.source_text == "hello")));
     }
 
     #[test]
@@ -559,5 +647,148 @@ mod tests {
         c.action(Action::PickTarget);
         assert!(c.action(Action::TogglePin).is_empty());
         assert!(!c.popup().unwrap().pinned);
+    }
+
+    fn translate_text(e: &[Effect]) -> Option<String> {
+        e.iter().find_map(|x| match x {
+            Effect::Translate { text, .. } => Some(text.clone()),
+            _ => None,
+        })
+    }
+
+    #[test]
+    fn reading_then_text_translates_as_ocr() {
+        let mut c = Controller::default();
+        assert_eq!(c.reading(), vec![Effect::Redraw]);
+        let p = c.popup().unwrap();
+        assert_eq!((p.phase.clone(), p.origin), (Phase::Reading, Origin::Ocr));
+        let id = c.current_id().unwrap();
+        let e = c.recognized(id, Ok(" hello ".into()));
+        assert_eq!(e[0], Effect::Translate { id, text: "hello".into(), source: None, target: None });
+        assert_eq!(c.popup().unwrap().source_text, "hello");
+        let t = ready("hello", "en", "ar");
+        assert_eq!(c.translated(id, Ok(t.clone())), vec![Effect::Record(t, Origin::Ocr), Effect::Redraw]);
+    }
+
+    #[test]
+    fn reading_keeps_pin() {
+        let mut c = Controller::default();
+        c.reading();
+        c.action(Action::TogglePin);
+        let id = c.current_id().unwrap();
+        c.recognized(id, Ok("hello".into()));
+        assert!(c.popup().unwrap().pinned);
+    }
+
+    #[test]
+    fn reading_empty_says_no_text() {
+        let mut c = Controller::default();
+        c.reading();
+        let id = c.current_id().unwrap();
+        assert_eq!(c.recognized(id, Ok("  \n ".into())), vec![Effect::Redraw]);
+        assert_eq!(c.popup().unwrap().phase, Phase::Failed("No text found here".into()));
+        assert!(c.action(Action::Retry).is_empty());
+    }
+
+    #[test]
+    fn reading_error_is_shown() {
+        let mut c = Controller::default();
+        c.reading();
+        let id = c.current_id().unwrap();
+        c.recognized(id, Err("OCR needs tesseract".into()));
+        assert_eq!(c.popup().unwrap().phase, Phase::Failed("OCR needs tesseract".into()));
+    }
+
+    #[test]
+    fn stale_recognition_is_ignored() {
+        let mut c = Controller::default();
+        c.reading();
+        let id = c.current_id().unwrap();
+        assert!(c.recognized(id + 1, Ok("x".into())).is_empty());
+        c.recognized(id, Ok("x".into()));
+        assert!(c.recognized(id, Ok("y".into())).is_empty());
+        assert_eq!(c.popup().unwrap().source_text, "x");
+    }
+
+    #[test]
+    fn swap_after_ocr_keeps_ocr_origin_and_open_resets_it() {
+        let mut c = Controller::default();
+        c.reading();
+        let id = c.current_id().unwrap();
+        c.recognized(id, Ok("hello".into()));
+        c.translated(id, Ok(ready("hello", "en", "ar")));
+        c.action(Action::Swap);
+        assert_eq!(c.popup().unwrap().origin, Origin::Ocr);
+        c.open(Some("other".into()));
+        assert_eq!(c.popup().unwrap().origin, Origin::Popup);
+    }
+
+    #[test]
+    fn edit_retranslates_changed_text() {
+        let mut c = Controller::default();
+        c.open(Some("helo".into()));
+        assert_eq!(c.action(Action::Edit), vec![Effect::Redraw]);
+        assert_eq!(c.popup().unwrap().edit.as_deref(), Some("helo"));
+        for _ in 0..4 {
+            c.edit_input(PickerInput::Backspace);
+        }
+        for ch in "hello".chars() {
+            c.edit_input(PickerInput::Char(ch));
+        }
+        let e = c.edit_input(PickerInput::Enter);
+        assert_eq!(translate_text(&e).as_deref(), Some("hello"));
+        assert_eq!(c.popup().unwrap().edit, None);
+        assert_eq!(c.popup().unwrap().source_text, "hello");
+    }
+
+    #[test]
+    fn edit_blocks_other_actions_until_closed() {
+        let mut c = ready_controller();
+        c.action(Action::Edit);
+        assert!(c.action(Action::Copy).is_empty());
+        assert!(c.action(Action::PickTarget).is_empty());
+        assert_eq!(c.action(Action::Close), vec![Effect::Redraw]);
+        assert!(c.popup().is_some());
+        assert_eq!(c.popup().unwrap().edit, None);
+    }
+
+    #[test]
+    fn edit_escape_keeps_text() {
+        let mut c = ready_controller();
+        c.action(Action::Edit);
+        c.edit_input(PickerInput::Char('x'));
+        assert_eq!(c.edit_input(PickerInput::Cancel), vec![Effect::Redraw]);
+        assert_eq!(c.popup().unwrap().edit, None);
+        assert_eq!(c.popup().unwrap().source_text, "hello");
+    }
+
+    #[test]
+    fn edit_clear_and_empty_enter_does_nothing() {
+        let mut c = ready_controller();
+        c.action(Action::Edit);
+        c.edit_input(PickerInput::Clear);
+        assert_eq!(c.popup().unwrap().edit.as_deref(), Some(""));
+        assert_eq!(translate_text(&c.edit_input(PickerInput::Enter)), None);
+        assert_eq!(c.popup().unwrap().edit.as_deref(), Some(""));
+    }
+
+    #[test]
+    fn edit_on_empty_popup_types_new_text() {
+        let mut c = Controller::default();
+        c.open(None);
+        c.action(Action::Edit);
+        c.edit_input(PickerInput::Char('a'));
+        assert_eq!(translate_text(&c.edit_input(PickerInput::Enter)).as_deref(), Some("a"));
+    }
+
+    #[test]
+    fn edit_ignored_while_reading_and_picking() {
+        let mut c = Controller::default();
+        c.reading();
+        assert!(c.action(Action::Edit).is_empty());
+        let mut c = ready_controller();
+        c.action(Action::PickTarget);
+        assert!(c.action(Action::Edit).is_empty());
+        assert!(c.edit_input(PickerInput::Char('a')).is_empty());
     }
 }
