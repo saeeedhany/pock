@@ -43,6 +43,44 @@ impl fmt::Display for ChainError {
     }
 }
 
+impl ChainError {
+    pub fn summary(&self) -> String {
+        if self.attempts.is_empty() {
+            return "No translation engines are set up.".to_string();
+        }
+        let parts: Vec<String> = self
+            .attempts
+            .iter()
+            .map(|(name, e)| {
+                let who = display_name(name);
+                match e {
+                    EngineError::Network(_) => format!("{who} can't be reached"),
+                    EngineError::Timeout => format!("{who} took too long"),
+                    EngineError::RateLimited => format!("{who} is limiting requests from this network"),
+                    EngineError::Http(code) => format!("{who} answered with error {code}"),
+                    EngineError::BadResponse(_) => format!("{who} gave no usable answer"),
+                    EngineError::Unsupported(_) => format!("{who} doesn't support these languages"),
+                }
+            })
+            .collect();
+        let joined = match parts.as_slice() {
+            [one] => one.clone(),
+            [rest @ .., last] => format!("{}, and {last}", rest.join(", ")),
+            [] => String::new(),
+        };
+        let offline = self.attempts.iter().all(|(_, e)| matches!(e, EngineError::Network(_)));
+        if offline { format!("{joined}. Check your connection.") } else { format!("{joined}.") }
+    }
+}
+
+fn display_name(name: &str) -> String {
+    match name {
+        "google" => "Google".to_string(),
+        "mymemory" => "MyMemory".to_string(),
+        other => other.to_string(),
+    }
+}
+
 impl std::error::Error for ChainError {}
 
 
@@ -102,5 +140,32 @@ mod tests {
         let (m, _) = fake("mymemory", Err(EngineError::Timeout));
         let e = Chain::new(vec![g, m]).translate(&REQ).unwrap_err();
         assert_eq!(e.to_string(), "all engines failed: google: rate limited; mymemory: timed out");
+    }
+
+    fn failed(attempts: &[(&str, EngineError)]) -> ChainError {
+        ChainError { attempts: attempts.iter().map(|(n, e)| (n.to_string(), e.clone())).collect() }
+    }
+
+    #[test]
+    fn summary_names_each_engine_in_plain_words() {
+        let e = failed(&[("google", EngineError::RateLimited), ("mymemory", EngineError::Timeout)]);
+        assert_eq!(e.summary(), "Google is limiting requests from this network, and MyMemory took too long.");
+    }
+
+    #[test]
+    fn summary_when_nothing_is_reachable_suggests_the_connection() {
+        let e = failed(&[("google", EngineError::Network("io: Connection refused (os error 111)".into()))]);
+        assert_eq!(e.summary(), "Google can't be reached. Check your connection.");
+    }
+
+    #[test]
+    fn summary_covers_every_kind_of_failure() {
+        let e = failed(&[
+            ("google", EngineError::Http(500)),
+            ("mymemory", EngineError::BadResponse("empty translation".into())),
+            ("other", EngineError::Unsupported("x".into())),
+        ]);
+        assert_eq!(e.summary(), "Google answered with error 500, MyMemory gave no usable answer, and other doesn't support these languages.");
+        assert_eq!(failed(&[]).summary(), "No translation engines are set up.");
     }
 }

@@ -3,7 +3,7 @@ use tiny_skia::{Paint, Path, PathBuilder, Pixmap, PremultipliedColorU8, Stroke, 
 
 use crate::config::{KeysConfig, PopupConfig};
 use crate::lang;
-use crate::popup::{Action, Phase, Popup};
+use crate::popup::{Action, Phase, Popup, buttons};
 use crate::theme::{Color, Theme};
 
 const SOURCE_PREVIEW_CHARS: usize = 240;
@@ -305,13 +305,21 @@ impl Renderer {
         }
         let body_h = (y - 2.0).max(0.0);
 
-        let labels = [
-            (format!("Copy {}", keys.copy), Action::Copy),
-            (format!("Swap {}", keys.swap), Action::Swap),
-            (format!("Speak {}", keys.speak), Action::Speak),
-            (format!("Language {}", keys.target), Action::PickTarget),
-            (format!("More {}", keys.alternatives), Action::ToggleAlternatives),
-        ];
+        let labels: Vec<(String, Action)> = buttons(popup)
+            .into_iter()
+            .map(|a| {
+                let label = match a {
+                    Action::Copy => format!("Copy {}", keys.copy),
+                    Action::Swap => format!("Swap {}", keys.swap),
+                    Action::Speak => format!("Speak {}", keys.speak),
+                    Action::PickTarget => format!("Language {}", keys.target),
+                    Action::ToggleAlternatives => format!("More {}", keys.alternatives),
+                    Action::Retry => format!("Retry {}", keys.retry),
+                    _ => format!("Edit {}", keys.edit),
+                };
+                (label, a)
+            })
+            .collect();
         let button_size = (fs * 0.8).max(6.0);
         let mut natural: Vec<f32> = Vec::new();
         for (label, _) in &labels {
@@ -652,13 +660,21 @@ mod tests {
     fn buttons_hit() {
         let (mut r, c, t) = setup();
         let f = draw(&mut r, &c, &t, &ready("hi", "مرحبا", "en", "ar"), 600, true);
-        assert_eq!(f.buttons.len(), 5);
+        assert_eq!(f.buttons.len(), 4);
         let (r0, a0) = f.buttons[0];
         assert_eq!(a0, Action::Copy);
         assert_eq!(hit(&f, r0.x + 2.0, r0.y + 2.0), Some(Action::Copy));
         assert_eq!(hit(&f, -5.0, -5.0), None);
         assert!(f.buttons.windows(2).all(|w| w[0].0.x + w[0].0.w <= w[1].0.x));
         assert!(f.buttons.iter().all(|(b, _)| b.y + b.h <= f.pixmap.height() as f32 && b.x + b.w <= f.pixmap.width() as f32));
+    }
+
+    #[test]
+    fn failed_popup_draws_retry_and_language() {
+        let (mut r, c, t) = setup();
+        let f = draw(&mut r, &c, &t, &popup("hello", Phase::Failed("Google can't be reached.".into())), 600, true);
+        let actions: Vec<Action> = f.buttons.iter().map(|(_, a)| *a).collect();
+        assert_eq!(actions, vec![Action::Retry, Action::PickTarget]);
     }
 
     #[test]

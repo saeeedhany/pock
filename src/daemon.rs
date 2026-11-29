@@ -529,7 +529,10 @@ impl Daemon {
                 let tx = self.tx.clone();
                 let waker = self.waker.clone();
                 std::thread::spawn(move || {
-                    let result = route::translate_routed(&chain, &text, source.as_deref(), target.as_deref(), &langs).map_err(|e| e.to_string());
+                    let result = route::translate_routed(&chain, &text, source.as_deref(), target.as_deref(), &langs).map_err(|e| {
+                        eprintln!("pock: {e}");
+                        e.summary()
+                    });
                     if tx.send(Msg::Translated(id, Box::new(result))).is_ok() {
                         waker.wake();
                     }

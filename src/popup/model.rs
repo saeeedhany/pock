@@ -97,6 +97,20 @@ pub enum Effect {
     Redraw,
 }
 
+fn has_more(t: &Translation) -> bool {
+    !t.dictionary.is_empty() || !t.alternatives.is_empty() || !t.definitions.is_empty() || !t.examples.is_empty()
+}
+
+pub fn buttons(p: &Popup) -> Vec<Action> {
+    use Action::*;
+    match &p.phase {
+        Phase::Failed(_) | Phase::Empty if p.source_text.is_empty() => vec![Edit],
+        Phase::Failed(_) => vec![Retry, PickTarget],
+        Phase::Ready(t) if has_more(t) => vec![Copy, Swap, Speak, PickTarget, ToggleAlternatives],
+        _ => vec![Copy, Swap, Speak, PickTarget],
+    }
+}
+
 fn delete_word(s: &mut String) {
     let kept = s.trim_end().trim_end_matches(|c: char| !c.is_whitespace()).len();
     s.truncate(kept);
@@ -295,6 +309,12 @@ impl Controller {
                 vec![Effect::Redraw]
             }
             Action::ToggleAlternatives => {
+                if let Phase::Ready(t) = &p.phase
+                    && !has_more(t)
+                {
+                    p.notice = Some(format!("No more details from {}", t.engine));
+                    return vec![Effect::Redraw];
+                }
                 p.expanded = !p.expanded;
                 vec![Effect::Redraw]
             }
@@ -589,9 +609,41 @@ mod tests {
 
     #[test]
     fn toggle_alternatives() {
-        let mut c = ready_controller();
+        let mut c = rich_controller();
         assert_eq!(c.action(Action::ToggleAlternatives), vec![Effect::Redraw]);
         assert!(c.popup().unwrap().expanded);
+    }
+
+    fn rich_controller() -> Controller {
+        let mut c = Controller::default();
+        c.open(Some("run".into()));
+        let mut t = ready("run", "en", "ar");
+        t.dictionary = vec![crate::model::DictGroup { pos: "verb".into(), entries: vec![crate::model::DictEntry { word: "ركض".into(), reverse: vec![], score: 0.1 }] }];
+        c.translated(1, Ok(t));
+        c
+    }
+
+    #[test]
+    fn more_without_details_says_so() {
+        let mut c = ready_controller();
+        assert_eq!(c.action(Action::ToggleAlternatives), vec![Effect::Redraw]);
+        let p = c.popup().unwrap();
+        assert!(!p.expanded);
+        assert_eq!(p.notice.as_deref(), Some("No more details from google"));
+    }
+
+    #[test]
+    fn buttons_follow_the_popup() {
+        use Action::*;
+        assert_eq!(buttons(ready_controller().popup().unwrap()), vec![Copy, Swap, Speak, PickTarget]);
+        assert_eq!(buttons(rich_controller().popup().unwrap()), vec![Copy, Swap, Speak, PickTarget, ToggleAlternatives]);
+        let mut c = Controller::default();
+        c.open(Some("hello".into()));
+        c.translated(1, Err("Google can't be reached.".into()));
+        assert_eq!(buttons(c.popup().unwrap()), vec![Retry, PickTarget]);
+        let mut c = Controller::default();
+        c.open(None);
+        assert_eq!(buttons(c.popup().unwrap()), vec![Edit]);
     }
 
     #[test]
