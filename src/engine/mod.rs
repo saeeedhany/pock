@@ -57,3 +57,41 @@ pub fn status_error(code: u16) -> EngineError {
         other => EngineError::Http(other),
     }
 }
+
+pub const ENGINE_NAMES: &[&str] = &["google", "mymemory"];
+
+pub fn build_chain(engines: &crate::config::Engines, only: Option<&str>) -> Result<Chain, crate::config::ConfigError> {
+    let timeout = std::time::Duration::from_millis(engines.timeout_ms);
+    let names: Vec<&str> = match only {
+        Some(name) => vec![name],
+        None => engines.order.iter().map(String::as_str).collect(),
+    };
+    let mut list: Vec<Box<dyn Engine>> = Vec::new();
+    for name in names {
+        match name {
+            "google" => list.push(Box::new(google::Google::new(timeout))),
+            "mymemory" => list.push(Box::new(mymemory::MyMemory::new(timeout, engines.mymemory_email.clone()))),
+            other => {
+                return Err(crate::config::ConfigError::Invalid(format!(
+                    "unknown engine \"{other}\" (available: {})",
+                    ENGINE_NAMES.join(", ")
+                )));
+            }
+        }
+    }
+    Ok(Chain::new(list))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chain_follows_order_and_only() {
+        let engines = crate::config::defaults(None).engines;
+        assert_eq!(build_chain(&engines, None).unwrap().names(), vec!["google", "mymemory"]);
+        assert_eq!(build_chain(&engines, Some("mymemory")).unwrap().names(), vec!["mymemory"]);
+        let e = build_chain(&engines, Some("bing")).err().unwrap().to_string();
+        assert!(e.contains("bing") && e.contains("google, mymemory"));
+    }
+}
