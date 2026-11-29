@@ -637,6 +637,23 @@ mod tests {
     }
 
     #[test]
+    fn box_read_in_a_panel_falls_back_to_sparse_text_of_the_box() {
+        let mut d = Vec::new();
+        let (w, h) = screen_with_box(&mut d);
+        let screen = Screen { data: &d, stride: w as usize * 4, size: (w, h) };
+        let dragged = Region { x: 90, y: 30, w: 140, h: 70 };
+        let panel = Region { x: 100, y: 40, w: 120, h: 50 };
+        let mut asked = Vec::new();
+        let text = read_screen(&screen, dragged, None, 2, |r, psm| {
+            asked.push((r, psm));
+            Ok(if psm == LINE_PSM { vec![Word { text: "Sparse".into(), left: 0, top: 0, width: 9, height: 9, block: 1, par: 1, line: 1, conf: 90.0 }] } else { vec![] })
+        })
+        .unwrap();
+        assert_eq!(asked, [(dragged, BLOCK_PSM), (panel, BLOCK_PSM), (dragged, LINE_PSM)]);
+        assert_eq!(text, "Sparse");
+    }
+
+    #[test]
     fn pick_line_containing_click() {
         assert_eq!(pick_line(&parse_tsv(FIXTURE), 60, 35), "Save as copy");
     }
