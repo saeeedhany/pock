@@ -135,6 +135,7 @@ If `pock popup`, `pock ocr` or `pock archive` find no daemon, they start one and
 2. The region is passed to Tesseract. Tesseract and its language data are an optional runtime dependency, only needed for OCR.
 3. OCR languages are configurable and default to the installed Tesseract languages that match the configured targets plus English.
 4. The recognised text goes into the normal popup, and the user can edit it before retranslating if OCR got something wrong.
+5. The built version (click a line or drag a box, the edit key, `--print`) is specified in `docs/design-ocr.md`.
 
 ### History
 
