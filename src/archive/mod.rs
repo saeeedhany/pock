@@ -96,6 +96,9 @@ fn screen(config: &Config) -> (Colors, Option<Monitor>) {
 }
 
 pub fn run(config: Config) -> Result<(), String> {
+    if std::env::var_os("WINIT_X11_SCALE_FACTOR").is_none() {
+        unsafe { std::env::set_var("WINIT_X11_SCALE_FACTOR", "1") };
+    }
     let store = Store::open(&config::history_path()).map_err(|e| e.to_string())?;
     let (colors, monitor) = screen(&config);
     let font = Font::with_name(Box::leak(config.popup.font.clone().into_boxed_str()));
