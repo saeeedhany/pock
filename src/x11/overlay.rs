@@ -12,7 +12,7 @@ use crate::x11::window::put_image_bands;
 
 const DRAG_THRESHOLD: i16 = 4;
 const XC_CROSSHAIR: u16 = 34;
-const GRAB_ATTEMPTS: u32 = 40;
+const GRAB_ATTEMPTS: u32 = 200;
 
 pub struct Capture {
     pub width: u32,

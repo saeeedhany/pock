@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 
 use x11rb::connection::Connection;
+use x11rb::protocol::xkb::ConnectionExt as _;
 use x11rb::protocol::xproto::ConnectionExt as _;
 
 use crate::config::KeysConfig;
@@ -109,6 +110,10 @@ pub fn keysym_char(keysym: u32) -> Option<char> {
     }
 }
 
+pub fn use_xkb(conn: &impl Connection) -> Result<bool, X11Error> {
+    Ok(conn.xkb_use_extension(1, 0)?.reply()?.supported)
+}
+
 pub fn event_group(state: u16) -> u8 {
     match (state >> 13) & 3 {
         1 => 1,
@@ -194,6 +199,9 @@ impl Bindings {
         let popup = parse_chord(&keys.popup).ok_or_else(|| format!("unknown key \"{}\" for keys.popup (use something like super+t)", keys.popup))?;
         let ocr = parse_chord(&keys.ocr).ok_or_else(|| format!("unknown key \"{}\" for keys.ocr (use something like super+shift+t)", keys.ocr))?;
         if ocr == popup {
+            if keys.ocr == KeysConfig::default().ocr {
+                return Ok(Bindings { map, popup: Some(popup), ocr: None });
+            }
             return Err(format!("keys.ocr and keys.popup both use \"{}\"", keys.ocr));
         }
         Ok(Bindings { map, popup: Some(popup), ocr: Some(ocr) })
@@ -338,6 +346,15 @@ mod tests {
         k.ocr = "super+t".into();
         let e = Bindings::from_config(&k).unwrap_err();
         assert!(e.contains("keys.ocr") && e.contains("keys.popup"), "{e}");
+    }
+
+    #[test]
+    fn default_ocr_chord_yields_to_popup() {
+        let mut k = config::defaults(None).keys;
+        k.popup = "super+shift+t".into();
+        let b = Bindings::from_config(&k).unwrap();
+        assert_eq!(b.popup_chord(), Some((0x74, MOD_SUPER | MOD_SHIFT)));
+        assert_eq!(b.ocr_chord(), None);
     }
 
     #[test]

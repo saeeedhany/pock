@@ -36,6 +36,7 @@ const KEY_UP: u32 = 0xff52;
 const KEY_DOWN: u32 = 0xff54;
 const KEY_U: u32 = 0x75;
 const CANCELLED: &str = "cancelled";
+const MIN_BOX_HEIGHT: u32 = 10;
 
 #[derive(Debug, thiserror::Error)]
 pub enum DaemonError {
@@ -154,6 +155,9 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
     let conn = Arc::new(conn);
     let root = conn.setup().roots[screen].root;
     let atoms = Atoms::new(conn.as_ref()).map_err(X11Error::from)?.reply().map_err(X11Error::from)?;
+    if !x11::use_xkb(conn.as_ref()).unwrap_or(false) {
+        eprintln!("pock: warning: no XKB, typing in a second keyboard layout will give first layout letters");
+    }
     let control = x11::create_control_window(conn.as_ref(), screen)?;
     let (tx, rx) = channel();
     let waker = Arc::new(Waker { conn: conn.clone(), window: control, atom: atoms._POCK_WAKE });
@@ -345,17 +349,15 @@ impl Daemon {
         self.run(effects);
         let opened = overlay::capture_root(self.conn.as_ref(), self.root)
             .and_then(|capture| Overlay::open(self.conn.as_ref(), self.screen, &capture, self.settings.theme.accent).map(|o| (o, capture)));
-        match opened {
-            Ok((overlay, capture)) => {
-                let reply = match reply {
-                    Some(r) if !print => {
-                        let _ = r.send(Response::ok());
-                        None
-                    }
-                    other => other,
-                };
-                self.ocr = Some(OcrSession { overlay, capture, press: None, drag_to: None, reply });
+        let reply = match reply {
+            Some(r) if !print => {
+                let _ = r.send(Response::ok());
+                None
             }
+            other => other,
+        };
+        match opened {
+            Ok((overlay, capture)) => self.ocr = Some(OcrSession { overlay, capture, press: None, drag_to: None, reply }),
             Err(e) => self.ocr_failed(reply, e.to_string()),
         }
     }
@@ -411,6 +413,11 @@ impl Daemon {
         let (region, click) = match overlay::gesture(press.unwrap_or(release), release) {
             Gesture::Line(p) => {
                 let (band, at) = ocr::line_target(p, &monitors);
+                (band, Some(at))
+            }
+            Gesture::Box(r) if r.h < MIN_BOX_HEIGHT => {
+                let centre = ((r.x + r.w as i32 / 2) as i16, (r.y + r.h as i32 / 2) as i16);
+                let (band, at) = ocr::line_target(centre, &monitors);
                 (band, Some(at))
             }
             Gesture::Box(r) => (r, None),

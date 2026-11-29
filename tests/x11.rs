@@ -1040,3 +1040,66 @@ fn edit_key_retranslates() {
     xdotool(&["key", "Escape"]);
     assert!(wait_until(500, || viewable_pock_windows() == 0));
 }
+
+#[test]
+#[ignore]
+fn ocr_drag_along_a_line_reads_it() {
+    let text = show_text("Good morning");
+    let d = Daemon::start();
+    let child = spawn_ocr(&d, true);
+    let (x, y) = text.centre;
+    xdotool(&["mousemove", &(x - 60).to_string(), &y.to_string()]);
+    xdotool(&["mousedown", "1"]);
+    xdotool(&["mousemove", &x.to_string(), &(y + 1).to_string()]);
+    xdotool(&["mousemove", &(x + 60).to_string(), &(y + 2).to_string()]);
+    xdotool(&["mouseup", "1"]);
+    let (ok, out, err) = finish(child);
+    assert!(ok, "{err}");
+    assert_eq!(out, "Good morning\n");
+}
+
+fn hold_keyboard(conn: &RustConnection) {
+    let root = conn.setup().roots[0].root;
+    let r = conn.grab_keyboard(false, root, x11rb::CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC).unwrap().reply().unwrap();
+    assert_eq!(r.status, GrabStatus::SUCCESS);
+}
+
+#[test]
+#[ignore]
+fn ocr_waits_for_a_held_hotkey() {
+    let text = show_text("Good morning");
+    let d = Daemon::start();
+    let (holder, _) = connect();
+    hold_keyboard(&holder);
+    let child = env_cmd(d.dir.path(), &bin()).args(["ocr", "--print"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    std::thread::sleep(Duration::from_millis(500));
+    holder.ungrab_keyboard(x11rb::CURRENT_TIME).unwrap();
+    holder.sync().unwrap();
+    assert!(wait_until(2000, || overlay_count() == 1), "overlay did not stay open");
+    std::thread::sleep(Duration::from_millis(100));
+    click_at(text.centre);
+    let (ok, out, err) = finish(child);
+    assert!(ok, "{err}");
+    assert_eq!(out, "Good morning\n");
+}
+
+#[test]
+#[ignore]
+fn ocr_from_hotkey_shows_failure_in_popup() {
+    let d = Daemon::start();
+    let (holder, _) = connect();
+    hold_keyboard(&holder);
+    let out = d.run(&["ocr"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(wait_until(3000, || viewable_pock_windows() == 1), "no popup");
+    assert_eq!(overlay_count(), 0);
+    holder.ungrab_keyboard(x11rb::CURRENT_TIME).unwrap();
+    holder.sync().unwrap();
+}
+
+#[test]
+#[ignore]
+fn xkb_can_be_enabled() {
+    let (conn, _) = connect();
+    assert!(x11::use_xkb(&conn).unwrap());
+}
