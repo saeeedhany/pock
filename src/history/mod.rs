@@ -280,6 +280,23 @@ impl Store {
 }
 
 
+pub fn star(store: Option<&Store>, enabled: bool, t: &Translation, on: bool) -> (bool, String) {
+    if !enabled {
+        return (false, "History is off".to_string());
+    }
+    let Some(store) = store else {
+        return (false, "History is unavailable".to_string());
+    };
+    match store.find_exact(&t.source_text, &t.source_lang, &t.target_lang) {
+        Ok(Some(entry)) => match store.set_starred(entry.id, on) {
+            Ok(_) => (on, if on { "Starred" } else { "Unstarred" }.to_string()),
+            Err(e) => (entry.starred, e.to_string()),
+        },
+        Ok(None) => (false, "Not in history yet".to_string()),
+        Err(e) => (false, e.to_string()),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,6 +315,20 @@ mod tests {
 
     fn store() -> Store {
         Store::open_in_memory().unwrap()
+    }
+
+    #[test]
+    fn star_outcomes() {
+        let s = store();
+        let t = tr("run", "يجري", "en", "ar");
+        assert_eq!(star(Some(&s), false, &t, true), (false, "History is off".to_string()));
+        assert_eq!(star(None, true, &t, true), (false, "History is unavailable".to_string()));
+        assert_eq!(star(Some(&s), true, &t, true), (false, "Not in history yet".to_string()));
+        let id = s.record(&t, Origin::Popup, 10).unwrap();
+        assert_eq!(star(Some(&s), true, &t, true), (true, "Starred".to_string()));
+        assert!(s.get(id).unwrap().unwrap().starred);
+        assert_eq!(star(Some(&s), true, &t, false), (false, "Unstarred".to_string()));
+        assert!(!s.get(id).unwrap().unwrap().starred);
     }
 
     #[test]

@@ -36,7 +36,7 @@ Engines:
 1. `google`: Google Translate's free endpoint. Full results with dictionary entries, alternatives, definitions, examples and transliteration.
 2. `mymemory`: MyMemory's free public API, used automatically when Google fails or rate limits. Plain translation only, about 5000 characters a day. Set `mymemory_email` under `[engines]` to raise that limit.
 
-To send Google requests to a mirror or proxy that speaks the same API, set `google_url` under `[engines]` (it must start with `http://` or `https://`).
+To send Google requests to a mirror or proxy that speaks the same API, set `google_url` under `[engines]` (it must start with `http://` or `https://`). Pronunciation has its own `google_url` under `[speech]` for the same purpose.
 
 ## Popup
 

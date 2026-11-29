@@ -666,6 +666,8 @@ fn pressing_a_button_while_pinned_does_not_drag() {
     let d = Daemon::start();
     xdotool(&["mousemove", "300", "300"]);
     assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("hello")));
+    std::thread::sleep(Duration::from_millis(100));
     xdotool(&["key", "space"]);
     let (_, h) = pock_size().unwrap();
     let (bx, by) = (312 + 14 + 10, 312 + h as i32 - 14 - 8);
@@ -1237,6 +1239,42 @@ fn f_stars_the_shown_translation() {
     xdotool(&["key", "Escape"]);
 }
 
+fn accent_pixels(header_only: bool) -> usize {
+    let Some((x, y)) = pock_geometry() else { return 0 };
+    let Some((w, h)) = pock_size() else { return 0 };
+    let (conn, screen) = connect();
+    let Ok(c) = x11::overlay::capture_root(&conn, conn.setup().roots[screen].root) else { return 0 };
+    let rows = if header_only { 40.min(h as u32) } else { h as u32 };
+    let near = |a: u8, b: u8| a.abs_diff(b) <= 24;
+    let mut n = 0;
+    for yy in 0..rows {
+        for xx in 0..w as u32 {
+            let [b, g, r] = pixel(&c, x as u32 + xx, y as u32 + yy);
+            if near(r, 0x7a) && near(g, 0xa2) && near(b, 0xf7) {
+                n += 1;
+            }
+        }
+    }
+    n
+}
+
+#[test]
+#[ignore]
+fn a_starred_translation_shows_its_star_when_opened_again() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "good morning"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("good morning")));
+    assert!(accent_pixels(true) < 10, "no star yet: {}", accent_pixels(true));
+    xdotool(&["key", "f"]);
+    assert!(wait_until(2000, || !String::from_utf8(d.run(&["history", "--starred"]).stdout).unwrap().is_empty()));
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+    assert!(d.run(&["popup", "--text", "good morning"]).status.success());
+    assert!(wait_until(2000, || accent_pixels(true) >= 20), "star mark: {}", accent_pixels(true));
+    xdotool(&["key", "Escape"]);
+}
+
 #[test]
 #[ignore]
 fn f_with_history_off_keeps_the_popup_and_stars_nothing() {
@@ -1248,8 +1286,9 @@ fn f_with_history_off_keeps_the_popup_and_stars_nothing() {
     xdotool(&["mousemove", "300", "300"]);
     assert!(d.run(&["popup", "--text", "good night"]).status.success());
     std::thread::sleep(Duration::from_millis(800));
+    let before = accent_pixels(false);
     xdotool(&["key", "f"]);
-    std::thread::sleep(Duration::from_millis(300));
+    assert!(wait_until(1000, || accent_pixels(false) > before + 30), "no notice: {before} {}", accent_pixels(false));
     assert_eq!(viewable_pock_windows(), 1);
     assert!(String::from_utf8(d.run(&["history", "--starred"]).stdout).unwrap().is_empty());
     xdotool(&["key", "Escape"]);

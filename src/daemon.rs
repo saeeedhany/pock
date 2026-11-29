@@ -141,7 +141,7 @@ fn load_settings(conn: &RustConnection, root: Window, atoms: &Atoms, path: &Path
         eprintln!("pock: warning: {w}");
     }
     let chain = Arc::new(engine::build_chain(&config.engines, None)?);
-    let mut speaker = Speaker::new(config.speech.provider, Duration::from_millis(config.engines.timeout_ms));
+    let mut speaker = Speaker::new(config.speech.provider, Duration::from_millis(config.engines.timeout_ms)).with_url(config.speech.google_url.clone());
     let speech_tx = tx.clone();
     let speech_waker = waker.clone();
     speaker.on_error(move |e| {
@@ -551,20 +551,8 @@ impl Daemon {
                 });
             }
             Effect::Star { translation, on } => {
-                let found = match &self.store {
-                    Some(store) if self.settings.config.history.enabled => {
-                        Some(store.find_exact(&translation.source_text, &translation.source_lang, &translation.target_lang).ok().flatten().map(|e| (store, e.id)))
-                    }
-                    _ => None,
-                };
-                let effects = match found {
-                    None => self.controller.set_starred(false, Some("History is off")),
-                    Some(None) => self.controller.set_starred(false, Some("Not in history yet")),
-                    Some(Some((store, id))) => match store.set_starred(id, on) {
-                        Ok(_) => self.controller.set_starred(on, Some(if on { "Starred" } else { "Unstarred" })),
-                        Err(e) => self.controller.set_starred(!on, Some(&e.to_string())),
-                    },
-                };
+                let (starred, notice) = crate::history::star(self.store.as_ref(), self.settings.config.history.enabled, &translation, on);
+                let effects = self.controller.set_starred(starred, Some(&notice));
                 self.run(effects);
             }
             Effect::Record(t, origin) => {

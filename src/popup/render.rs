@@ -344,14 +344,15 @@ impl Renderer {
         let gaps = BUTTON_GAP * (labels.len() as f32 - 1.0);
         let fits = natural.iter().sum::<f32>() + gaps <= content_w;
         let equal = (content_w - gaps) / labels.len() as f32;
-        let button_h = (button_size * 1.35).ceil() + 2.0 * BUTTON_PAD_Y;
+        let button_h = if labels.is_empty() { 0.0 } else { (button_size * 1.35).ceil() + 2.0 * BUTTON_PAD_Y };
+        let button_gap = if labels.is_empty() { 0.0 } else { SECTION_GAP };
 
-        let total = pad + header_h + SECTION_GAP + body_h + SECTION_GAP + button_h + pad;
+        let total = pad + header_h + SECTION_GAP + body_h + button_gap + button_h + pad;
         let height = total.min(max_height as f32).max(button_h + header_h + 2.0 * pad).ceil();
         let max_scroll = (total - height).max(0.0);
         let scroll = popup.scroll.clamp(0.0, max_scroll);
         let body_top = pad + header_h + SECTION_GAP;
-        let body_bottom = height - pad - button_h - SECTION_GAP;
+        let body_bottom = height - pad - button_h - button_gap;
         let buttons_y = height - pad - button_h;
 
         let mut pixmap = Pixmap::new(cfg.width, height as u32).unwrap_or_else(|| Pixmap::new(1, 1).expect("1x1 pixmap"));
@@ -546,7 +547,7 @@ mod tests {
     }
 
     fn popup(source: &str, phase: Phase) -> Popup {
-        Popup { id: 1, source_text: source.into(), source: None, target: None, phase, expanded: false, picker: None, scroll: 0.0, notice: None, pinned: false, origin: crate::history::Origin::Popup, edit: None, starred: false }
+        Popup { id: 1, source_text: source.into(), source: None, target: None, phase, expanded: false, picker: None, scroll: 0.0, notice: None, pinned: false, origin: crate::history::Origin::Popup, edit: None, starred: false, truncated: false }
     }
 
     fn ready(source: &str, text: &str, sl: &str, tl: &str) -> Popup {
@@ -716,6 +717,15 @@ mod tests {
         let a = header_ink(&draw(&mut r, &c, &t, &plain, 600, true));
         let b = header_ink(&draw(&mut r, &c, &t, &saved, 600, true));
         assert!(b > a + 20, "{a} {b}");
+    }
+
+    #[test]
+    fn loading_popup_has_no_button_row() {
+        let (mut r, c, t) = setup();
+        let loading = draw(&mut r, &c, &t, &popup("hello", Phase::Loading), 600, true);
+        let failed = draw(&mut r, &c, &t, &popup("hello", Phase::Failed("x".into())), 600, true);
+        assert!(loading.buttons.is_empty());
+        assert!(loading.pixmap.height() + 20 < failed.pixmap.height(), "{} {}", loading.pixmap.height(), failed.pixmap.height());
     }
 
     #[test]

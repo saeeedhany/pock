@@ -59,6 +59,7 @@ pub enum SpeechProvider {
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpeechConfig {
     pub provider: SpeechProvider,
+    pub google_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Deserialize)]
@@ -190,6 +191,7 @@ struct RawTheme {
 #[serde(deny_unknown_fields)]
 struct RawSpeech {
     provider: Option<String>,
+    google_url: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -240,7 +242,7 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
         },
         colors: ColorConfig::default(),
         theme: ThemeConfig { pywal: true },
-        speech: SpeechConfig { provider: SpeechProvider::Google },
+        speech: SpeechConfig { provider: SpeechProvider::Google, google_url: None },
         keys: KeysConfig::default(),
         ocr: OcrConfig { languages: vec!["eng".into(), "ara".into()], scale: 2 },
     }
@@ -360,14 +362,15 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
         config.theme.pywal = pywal;
     }
 
-    if let Some(sp) = raw.speech
-        && let Some(p) = sp.provider
-    {
-        config.speech.provider = match p.as_str() {
-            "google" => SpeechProvider::Google,
-            "espeak" => SpeechProvider::Espeak,
-            other => return Err(ConfigError::Invalid(format!("unknown speech provider \"{other}\" (available: google, espeak)"))),
-        };
+    if let Some(sp) = raw.speech {
+        if let Some(p) = sp.provider {
+            config.speech.provider = match p.as_str() {
+                "google" => SpeechProvider::Google,
+                "espeak" => SpeechProvider::Espeak,
+                other => return Err(ConfigError::Invalid(format!("unknown speech provider \"{other}\" (available: google, espeak)"))),
+            };
+        }
+        config.speech.google_url = sp.google_url;
     }
 
     if let Some(k) = raw.keys {
@@ -427,6 +430,13 @@ pub fn cooldown_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn speech_url_is_optional() {
+        assert_eq!(defaults(None).speech.google_url, None);
+        let c = parse("[speech]\ngoogle_url = \"http://127.0.0.1:9/tts\"\n", None).unwrap();
+        assert_eq!(c.speech.google_url.as_deref(), Some("http://127.0.0.1:9/tts"));
+    }
 
     #[test]
     fn star_key_defaults_to_f() {

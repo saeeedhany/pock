@@ -61,11 +61,6 @@ pub fn translate_routed(
 ) -> Result<Translation, RouteError> {
     let nowhere_else = |code: &str| explicit_target.is_none() && langs.secondary.is_none() && code == langs.primary;
     let target = pick_target(text, source, explicit_target, langs);
-    if let Some(found) = source.map(str::to_string).or_else(|| lang::detect(text))
-        && nowhere_else(&found)
-    {
-        return Err(RouteError::SameLanguage(found));
-    }
     let first = match chain.translate(&Request { text, source, target: &target }) {
         Ok(t) => t,
         Err(e) if nowhere_else(&target) && e.attempts.iter().any(|(_, a)| matches!(a, EngineError::Unsupported(m) if m.contains("distinct"))) => {
@@ -179,8 +174,16 @@ mod tests {
         let (c, targets) = chain("en");
         let e = translate_routed(&c, "good morning everyone, how are you today?", None, None, &english_only()).unwrap_err();
         assert_eq!(e, RouteError::SameLanguage("en".into()));
-        assert!(targets.lock().unwrap().is_empty(), "no request goes out");
+        assert_eq!(*targets.lock().unwrap(), vec!["en"]);
         assert_eq!(e.summary(), "This text is already English. Set a second language as secondary under [languages] in ~/.config/pock/config.toml.");
+    }
+
+    #[test]
+    fn persian_is_translated_when_arabic_is_the_only_language() {
+        let (c, _) = chain("fa");
+        let arabic_only = Languages { primary: "ar".into(), secondary: None };
+        let t = translate_routed(&c, "خوب است", None, None, &arabic_only).unwrap();
+        assert_eq!(t.source_lang, "fa");
     }
 
     #[test]

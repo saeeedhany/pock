@@ -131,7 +131,7 @@ fn run_speak(args: SpeakArgs) -> Result<(), AppError> {
         Some(ProviderArg::Espeak) => pock::config::SpeechProvider::Espeak,
         None => config.speech.provider,
     };
-    let speaker = pock::speech::Speaker::new(provider, Duration::from_millis(config.engines.timeout_ms));
+    let speaker = pock::speech::Speaker::new(provider, Duration::from_millis(config.engines.timeout_ms)).with_url(config.speech.google_url.clone());
     speaker.speak_blocking(text, &lang).map_err(|e| AppError::Input(e.to_string()))
 }
 

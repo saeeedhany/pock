@@ -87,6 +87,7 @@ pub struct Popup {
     pub origin: Origin,
     pub edit: Option<String>,
     pub starred: bool,
+    pub truncated: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -108,6 +109,8 @@ fn has_more(t: &Translation) -> bool {
 pub fn buttons(p: &Popup) -> Vec<Action> {
     use Action::*;
     match &p.phase {
+        _ if p.truncated => vec![],
+        Phase::Loading | Phase::Reading => vec![],
         Phase::Failed(_) | Phase::Empty if p.source_text.is_empty() => vec![Edit],
         Phase::Failed(_) => vec![Retry, PickTarget],
         Phase::Ready(t) if has_more(t) => vec![Copy, Swap, Speak, PickTarget, ToggleAlternatives],
@@ -153,6 +156,7 @@ impl Controller {
             origin,
             edit: None,
             starred: false,
+            truncated: false,
         })
     }
 
@@ -188,6 +192,7 @@ impl Controller {
         }
         if text.len() > MAX_INPUT_BYTES {
             p.source_text = text.chars().take(240).collect();
+            p.truncated = true;
             p.phase = Phase::Failed(format!("text too long ({} bytes, limit {MAX_INPUT_BYTES})", text.len()));
             return vec![Effect::Redraw];
         }
@@ -229,7 +234,7 @@ impl Controller {
         if text.len() > MAX_INPUT_BYTES {
             let message = format!("selection too long ({} bytes, limit {MAX_INPUT_BYTES})", text.len());
             let preview: String = text.chars().take(240).collect();
-            self.new_popup(preview, None, None, Phase::Failed(message), Origin::Popup);
+            self.new_popup(preview, None, None, Phase::Failed(message), Origin::Popup).truncated = true;
             return vec![Effect::Redraw];
         }
         if let Some(last) = self.last.clone()
@@ -333,7 +338,7 @@ impl Controller {
                 vec![Effect::Redraw]
             }
             Action::Retry => match &p.phase {
-                Phase::Failed(_) if !p.source_text.is_empty() && p.source_text.len() <= MAX_INPUT_BYTES => {
+                Phase::Failed(_) if !p.source_text.is_empty() && !p.truncated => {
                     let (text, source, target) = (p.source_text.clone(), p.source.clone(), p.target.clone());
                     self.start(text, source, target)
                 }
@@ -704,6 +709,23 @@ mod tests {
         let p = c.popup().unwrap();
         assert!(!p.expanded);
         assert_eq!(p.notice.as_deref(), Some("No more details from google"));
+    }
+
+    #[test]
+    fn no_buttons_while_working() {
+        let mut c = Controller::default();
+        c.open(Some("hello".into()));
+        assert!(buttons(c.popup().unwrap()).is_empty());
+        c.reading();
+        assert!(buttons(c.popup().unwrap()).is_empty());
+    }
+
+    #[test]
+    fn too_long_selection_cannot_be_retried() {
+        let mut c = Controller::default();
+        c.open(Some("x".repeat(MAX_INPUT_BYTES + 1)));
+        assert!(buttons(c.popup().unwrap()).is_empty());
+        assert!(c.action(Action::Retry).is_empty());
     }
 
     #[test]

@@ -8,7 +8,7 @@ use crate::engine::{agent, chunk};
 
 pub const TTS_MAX_BYTES: usize = 200;
 
-const TTS_URL: &str = "https://translate.googleapis.com/translate_tts";
+pub const TTS_URL: &str = "https://translate.googleapis.com/translate_tts";
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum SpeechError {
@@ -47,8 +47,8 @@ pub fn espeak_args(text: &str, lang: &str) -> Vec<String> {
     vec!["-v".to_string(), espeak_voice(lang), "--".to_string(), text.to_string()]
 }
 
-pub fn fetch_google(chunk: &str, lang: &str, timeout: Duration) -> Result<Vec<u8>, SpeechError> {
-    let mut req = agent(timeout).get(TTS_URL);
+pub fn fetch_google(url: &str, chunk: &str, lang: &str, timeout: Duration) -> Result<Vec<u8>, SpeechError> {
+    let mut req = agent(timeout).get(url);
     for (k, v) in google_tts_query(chunk, lang) {
         req = req.query(k, &v);
     }
@@ -76,6 +76,7 @@ type ErrorHandler = Arc<dyn Fn(SpeechError) + Send + Sync>;
 
 pub struct Speaker {
     provider: SpeechProvider,
+    url: String,
     timeout: Duration,
     state: Arc<Mutex<State>>,
     on_error: Option<ErrorHandler>,
@@ -83,7 +84,14 @@ pub struct Speaker {
 
 impl Speaker {
     pub fn new(provider: SpeechProvider, timeout: Duration) -> Speaker {
-        Speaker { provider, timeout, state: Arc::new(Mutex::new(State::default())), on_error: None }
+        Speaker { provider, url: TTS_URL.to_string(), timeout, state: Arc::new(Mutex::new(State::default())), on_error: None }
+    }
+
+    pub fn with_url(mut self, url: Option<String>) -> Speaker {
+        if let Some(u) = url {
+            self.url = u;
+        }
+        self
     }
 
     pub fn on_error(&mut self, handler: impl Fn(SpeechError) + Send + Sync + 'static) {
@@ -108,9 +116,10 @@ impl Speaker {
                 let chunks = tts_chunks(text);
                 let lang = lang.to_string();
                 let timeout = self.timeout;
+                let url = self.url.clone();
                 let on_error = self.on_error.clone();
                 std::thread::spawn(move || {
-                    if let Err(e) = play_google(&state, generation, &chunks, &lang, timeout) {
+                    if let Err(e) = play_google(&state, generation, &url, &chunks, &lang, timeout) {
                         match &on_error {
                             Some(handler) => handler(e),
                             None => eprintln!("pock: {e}"),
@@ -147,6 +156,8 @@ impl Speaker {
         };
         self.state.lock().unwrap_or_else(|e| e.into_inner()).child = Some(child);
         let state = self.state.clone();
+        let on_error = self.on_error.clone();
+        let voice = espeak_voice(lang);
         std::thread::spawn(move || {
             loop {
                 std::thread::sleep(Duration::from_millis(20));
@@ -155,14 +166,28 @@ impl Speaker {
                     return;
                 }
                 let finished = match s.child.as_mut() {
-                    Some(c) => !matches!(c.try_wait(), Ok(None)),
-                    None => true,
+                    Some(c) => match c.try_wait() {
+                        Ok(None) => None,
+                        Ok(Some(status)) => Some(status.success()),
+                        Err(_) => Some(false),
+                    },
+                    None => Some(true),
                 };
-                if finished {
-                    s.child = None;
-                    s.playing = false;
-                    return;
+                let Some(ok) = finished else { continue };
+                s.child = None;
+                drop(s);
+                if !ok {
+                    let e = SpeechError::Espeak(format!("espeak-ng could not speak with the voice \"{voice}\""));
+                    match &on_error {
+                        Some(handler) => handler(e),
+                        None => eprintln!("pock: {e}"),
+                    }
                 }
+                let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
+                if s.generation == generation {
+                    s.playing = false;
+                }
+                return;
             }
         });
         Ok(())
@@ -208,13 +233,13 @@ fn current(state: &Mutex<State>, generation: u64) -> bool {
     state.lock().unwrap_or_else(|e| e.into_inner()).generation == generation
 }
 
-fn play_google(state: &Mutex<State>, generation: u64, chunks: &[String], lang: &str, timeout: Duration) -> Result<(), SpeechError> {
+fn play_google(state: &Mutex<State>, generation: u64, url: &str, chunks: &[String], lang: &str, timeout: Duration) -> Result<(), SpeechError> {
     let mut clips = Vec::with_capacity(chunks.len());
     for c in chunks {
         if !current(state, generation) {
             return Ok(());
         }
-        clips.push(fetch_google(c, lang, timeout)?);
+        clips.push(fetch_google(url, c, lang, timeout)?);
     }
     if !current(state, generation) {
         return Ok(());
@@ -242,9 +267,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn speak_blocking_reports_a_failed_espeak() {
+        let speaker = Speaker::new(SpeechProvider::Espeak, Duration::from_secs(2));
+        assert!(matches!(speaker.speak_blocking("hi", "nonexistentvoice"), Err(SpeechError::Espeak(_))));
+    }
+
+    fn refusing_server() -> String {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        std::thread::spawn(move || {
+            for mut stream in listener.incoming().flatten() {
+                let mut buf = [0u8; 2048];
+                let _ = stream.read(&mut buf);
+                let _ = stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+            }
+        });
+        format!("http://{addr}/translate_tts")
+    }
+
+    #[test]
     fn speak_blocking_reports_a_failed_download() {
-        let speaker = Speaker::new(SpeechProvider::Google, Duration::from_millis(1));
-        assert!(matches!(speaker.speak_blocking("hello", "en"), Err(SpeechError::Network(_))));
+        let speaker = Speaker::new(SpeechProvider::Google, Duration::from_secs(2)).with_url(Some(refusing_server()));
+        assert_eq!(speaker.speak_blocking("hello", "en"), Err(SpeechError::Network("HTTP 500".into())));
     }
 
     #[test]
@@ -286,7 +331,7 @@ mod tests {
     #[test]
     fn async_failure_reaches_handler() {
         let (tx, rx) = std::sync::mpsc::channel();
-        let mut s = Speaker::new(SpeechProvider::Google, Duration::from_millis(1));
+        let mut s = Speaker::new(SpeechProvider::Google, Duration::from_secs(2)).with_url(Some(refusing_server()));
         s.on_error(move |e| {
             let _ = tx.send(e.to_string());
         });

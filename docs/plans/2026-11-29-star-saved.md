@@ -25,7 +25,6 @@
 4. `r` on a saved answer must reach an engine, not history again. Pinned in Task 2.
 5. Starring a translation that failed to record (history write error) must not crash; it says `Not in history yet`. Pinned in Task 3.
 
----
 
 ### Task 1: saved answers in the store, routing and the CLI
 

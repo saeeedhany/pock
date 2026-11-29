@@ -28,30 +28,71 @@ impl Cooldowns {
 
     fn write(&self, map: &BTreeMap<String, u64>) {
         let text: String = map.iter().map(|(name, until)| format!("{name} {until}\n")).collect();
-        if let Some(dir) = self.path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let tmp = self.path.with_extension("tmp");
+        let tmp = self.path.with_extension(format!("tmp{}", std::process::id()));
         if std::fs::write(&tmp, text).is_ok() {
             let _ = std::fs::rename(&tmp, &self.path);
         }
     }
 
+    fn update(&self, change: impl FnOnce(&mut BTreeMap<String, u64>) -> bool) {
+        if let Some(dir) = self.path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(self.path.with_extension("lock"));
+        let held = lock.as_ref().map(|f| f.lock().is_ok()).unwrap_or(false);
+        let mut map = self.read();
+        if change(&mut map) {
+            self.write(&map);
+        }
+        if held && let Ok(f) = &lock {
+            let _ = f.unlock();
+        }
+    }
+
     pub fn cooling(&self, name: &str, now: u64) -> bool {
-        self.read().get(name).is_some_and(|until| now < *until)
+        self.read().get(name).is_some_and(|until| now < *until && *until <= now + COOLDOWN_SECS)
     }
 
     pub fn mark(&self, name: &str, now: u64) {
-        let mut map = self.read();
-        map.retain(|_, until| *until > now);
-        map.insert(name.to_string(), now + COOLDOWN_SECS);
-        self.write(&map);
+        self.update(|map| {
+            map.retain(|_, until| *until > now && *until <= now + COOLDOWN_SECS);
+            map.insert(name.to_string(), now + COOLDOWN_SECS);
+            true
+        });
     }
 
     pub fn clear(&self, name: &str) {
-        let mut map = self.read();
-        if map.remove(name).is_some() {
-            self.write(&map);
+        self.update(|map| map.remove(name).is_some());
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn concurrent_marks_all_land() {
+        for round in 0..20 {
+            let dir = tempfile::tempdir().unwrap();
+            let c = Cooldowns::at(dir.path().join("cooldown"));
+            let names: Vec<String> = (0..8).map(|i| format!("engine{i}")).collect();
+            std::thread::scope(|s| {
+                for n in &names {
+                    let c = c.clone();
+                    s.spawn(move || c.mark(n, 1000));
+                }
+            });
+            for n in &names {
+                assert!(c.cooling(n, 1001), "round {round}: {n} lost");
+            }
         }
+    }
+
+    #[test]
+    fn a_stamp_from_a_wrong_clock_expires() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("cooldown");
+        std::fs::write(&path, "google 99999999999\n").unwrap();
+        assert!(!Cooldowns::at(path).cooling("google", 1000));
     }
 }

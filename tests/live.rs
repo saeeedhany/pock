@@ -82,7 +82,7 @@ fn live_cli_mymemory_only() {
 #[test]
 #[ignore]
 fn live_google_tts_returns_mp3() {
-    let bytes = pock::speech::fetch_google("مرحبا بك", "ar", Duration::from_secs(5)).unwrap();
+    let bytes = pock::speech::fetch_google(pock::speech::TTS_URL, "مرحبا بك", "ar", Duration::from_secs(5)).unwrap();
     assert!(bytes.len() > 1000);
     assert!(bytes.starts_with(b"ID3") || (bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0));
 }
