@@ -137,6 +137,9 @@ fn load_settings(conn: &RustConnection, root: Window, atoms: &Atoms, path: &Path
     };
     let theme = theme::resolve(&config.colors, &xres, wal.as_ref());
     let bindings = Bindings::from_config(&config.keys).map_err(DaemonError::Other)?;
+    for w in bindings.warnings() {
+        eprintln!("pock: warning: {w}");
+    }
     let chain = Arc::new(engine::build_chain(&config.engines, None)?);
     let mut speaker = Speaker::new(config.speech.provider, Duration::from_millis(config.engines.timeout_ms));
     let speech_tx = tx.clone();

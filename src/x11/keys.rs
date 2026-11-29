@@ -180,6 +180,7 @@ pub struct Bindings {
     map: HashMap<u32, Action>,
     popup: Option<(u32, u16)>,
     ocr: Option<(u32, u16)>,
+    warnings: Vec<String>,
 }
 
 fn action_for(name: &str) -> Action {
@@ -202,9 +203,15 @@ impl Bindings {
     pub fn from_config(keys: &KeysConfig) -> Result<Bindings, String> {
         let mut map = HashMap::new();
         let mut owner: HashMap<u32, &str> = HashMap::new();
+        let mut warnings = Vec::new();
+        let defaults = KeysConfig::default();
         for (name, key) in keys.entries() {
             let sym = key_name_to_keysym(key).ok_or_else(|| format!("unknown key \"{key}\" for keys.{name}"))?;
             if let Some(other) = owner.get(&sym) {
+                if name == "edit" && keys.edit == defaults.edit {
+                    warnings.push(format!("keys.edit is off because keys.{other} uses \"{key}\"; set keys.edit to another key"));
+                    continue;
+                }
                 return Err(format!("keys.{other} and keys.{name} both use \"{key}\""));
             }
             owner.insert(sym, name);
@@ -215,13 +222,19 @@ impl Bindings {
         }
         let popup = parse_chord(&keys.popup).ok_or_else(|| format!("unknown key \"{}\" for keys.popup (use something like super+t)", keys.popup))?;
         let ocr = parse_chord(&keys.ocr).ok_or_else(|| format!("unknown key \"{}\" for keys.ocr (use something like super+shift+t)", keys.ocr))?;
-        if ocr == popup {
-            if keys.ocr == KeysConfig::default().ocr {
-                return Ok(Bindings { map, popup: Some(popup), ocr: None });
+        let mut ocr = Some(ocr);
+        if ocr == Some(popup) {
+            if keys.ocr != defaults.ocr {
+                return Err(format!("keys.ocr and keys.popup both use \"{}\"", keys.ocr));
             }
-            return Err(format!("keys.ocr and keys.popup both use \"{}\"", keys.ocr));
+            warnings.push(format!("keys.ocr is off because keys.popup uses \"{}\"; set keys.ocr to another shortcut", keys.ocr));
+            ocr = None;
         }
-        Ok(Bindings { map, popup: Some(popup), ocr: Some(ocr) })
+        Ok(Bindings { map, popup: Some(popup), ocr, warnings })
+    }
+
+    pub fn warnings(&self) -> &[String] {
+        &self.warnings
     }
 
     pub fn popup_chord(&self) -> Option<(u32, u16)> {
@@ -387,6 +400,34 @@ mod tests {
         let b = Bindings::from_config(&k).unwrap();
         assert_eq!(b.popup_chord(), Some((0x74, MOD_SUPER | MOD_SHIFT)));
         assert_eq!(b.ocr_chord(), None);
+    }
+
+    #[test]
+    fn default_edit_key_yields_with_a_warning() {
+        let mut k = config::defaults(None).keys;
+        k.copy = "e".into();
+        let b = Bindings::from_config(&k).unwrap();
+        assert_eq!(b.action(0x65), Some(Action::Copy));
+        assert_eq!(b.warnings().len(), 1);
+        assert!(b.warnings()[0].contains("keys.edit") && b.warnings()[0].contains("keys.copy"), "{:?}", b.warnings());
+        let mut k = config::defaults(None).keys;
+        k.copy = "e".into();
+        k.edit = "E".into();
+        let b = Bindings::from_config(&k).unwrap();
+        assert_eq!((b.action(0x65), b.action(0x45)), (Some(Action::Copy), Some(Action::Edit)));
+        assert!(b.warnings().is_empty());
+        let mut k = config::defaults(None).keys;
+        k.edit = "y".into();
+        assert!(Bindings::from_config(&k).is_err());
+    }
+
+    #[test]
+    fn default_ocr_chord_clash_warns() {
+        let mut k = config::defaults(None).keys;
+        k.popup = "super+shift+t".into();
+        let b = Bindings::from_config(&k).unwrap();
+        assert!(b.warnings().iter().any(|w| w.contains("keys.ocr")), "{:?}", b.warnings());
+        assert!(Bindings::from_config(&config::defaults(None).keys).unwrap().warnings().is_empty());
     }
 
     #[test]

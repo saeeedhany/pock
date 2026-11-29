@@ -67,7 +67,7 @@ Keys while the popup is open:
 6. `r` retry after an error
 7. `j` and `k`, arrows or the mouse wheel (while pinned) to scroll long text
 8. `space` pin the popup in place, or let it follow the mouse again
-9. `e` edit the original text: type to fix it, Enter to translate it again, Escape to leave it as it was (Ctrl+U clears the line)
+9. `e` edit the original text: type to fix it, Enter to translate it again, Escape to leave it as it was (Ctrl+W or Ctrl+Backspace deletes a word, Ctrl+U clears the line)
 10. `Escape` or a click anywhere outside to close (the click still reaches what you clicked)
 
 Every button in the popup can also be clicked.
@@ -148,7 +148,7 @@ The screen freezes and dims, so menus and tooltips stay put. Then:
 
 The popup opens where you clicked, shows "Reading text" and then the translation, with all the usual keys. If a word was misread, press `e` to fix it and Enter to translate again.
 
-Set `keys.ocr` to the same shortcut you bound to `pock ocr`, so pressing it while the popup is open starts a new read.
+Set `keys.ocr` to the same shortcut you bound to `pock ocr`, so pressing it while the popup is open starts a new read. If your `keys.popup` already uses the default `super+shift+t`, the OCR shortcut steps aside (and so does `e` if another key already uses it); the daemon log says so, and you can pick another key.
 
 `pock ocr --print` prints the text instead of translating it, so it works in pipes:
 
