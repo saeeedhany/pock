@@ -95,10 +95,12 @@ pub fn parse(body: &str, source_text: &str, source: &str, target: &str) -> Resul
         Some(code) => return Err(EngineError::Http(code)),
         None => return Err(EngineError::BadResponse("missing status".to_string())),
     }
-    let text = strip_markup(raw);
-    if text.trim().is_empty() {
+    let matches = root.get("matches").and_then(Value::as_array).into_iter().flatten();
+    let candidates = std::iter::once(raw).chain(matches.filter_map(|m| m.get("translation").and_then(Value::as_str)));
+    let answers: Vec<String> = candidates.map(strip_markup).filter(|t| translated(t, source_text, source, target)).collect();
+    let Some(text) = answers.iter().find(|t| !adds_marks(t, source_text)).or(answers.first()).cloned() else {
         return Err(EngineError::BadResponse("empty translation".to_string()));
-    }
+    };
     Ok(Translation {
         source_text: source_text.to_string(),
         text,
@@ -107,6 +109,23 @@ pub fn parse(body: &str, source_text: &str, source: &str, target: &str) -> Resul
         engine: "mymemory".to_string(),
         ..Default::default()
     })
+}
+
+fn translated(answer: &str, source_text: &str, source: &str, target: &str) -> bool {
+    !answer.trim().is_empty() && (source == target || answer.trim().to_lowercase() != source_text.trim().to_lowercase())
+}
+
+fn western_digit(c: char) -> char {
+    match c {
+        '\u{0660}'..='\u{0669}' => char::from(b'0' + (c as u32 - 0x0660) as u8),
+        '\u{06F0}'..='\u{06F9}' => char::from(b'0' + (c as u32 - 0x06F0) as u8),
+        _ => c,
+    }
+}
+
+fn adds_marks(answer: &str, source_text: &str) -> bool {
+    let source: Vec<char> = source_text.chars().map(western_digit).collect();
+    answer.chars().map(western_digit).any(|c| (c.is_numeric() || "#@%$&*_|~^".contains(c)) && !source.contains(&c))
 }
 
 fn inline_tag_len(s: &str) -> Option<usize> {
@@ -198,4 +217,47 @@ mod tests {
         assert!(matches!(parse(body, "x", "ar", "ar"), Err(EngineError::Unsupported(_))));
     }
 
+    #[test]
+    fn empty_top_answer_falls_to_the_next_match() {
+        let t = parse(include_str!("../../tests/fixtures/mymemory_empty_top.json"), "good night", "en", "de").unwrap();
+        assert_eq!(t.text, "gute Nacht");
+    }
+
+    #[test]
+    fn answers_adding_digits_or_symbols_are_skipped() {
+        let t = parse(include_str!("../../tests/fixtures/mymemory_short_word.json"), "one", "en", "ar").unwrap();
+        assert_eq!(t.text, "واحد");
+        let body = r#"{"responseData":{"translatedText":"2"},"responseStatus":200,"matches":[{"translation":"2"},{"translation":"اثنان"}]}"#;
+        assert_eq!(parse(body, "two", "en", "ar").unwrap().text, "اثنان");
+    }
+
+    #[test]
+    fn digits_from_the_source_are_kept() {
+        let body = r#"{"responseData":{"translatedText":"الغرفة 101"},"responseStatus":200,"matches":[]}"#;
+        assert_eq!(parse(body, "room 101", "en", "ar").unwrap().text, "الغرفة 101");
+    }
+
+    #[test]
+    fn a_lone_answer_with_a_new_symbol_is_still_used() {
+        let body = r#"{"responseData":{"translatedText":"50%"},"responseStatus":200,"matches":[{"translation":"50%"}]}"#;
+        assert_eq!(parse(body, "50 percent", "en", "de").unwrap().text, "50%");
+    }
+
+    #[test]
+    fn arabic_digits_match_western_ones() {
+        let body = r#"{"responseData":{"translatedText":"الغرفة ١٠١"},"responseStatus":200,"matches":[{"translation":"غرفة"}]}"#;
+        assert_eq!(parse(body, "room 101", "en", "ar").unwrap().text, "الغرفة ١٠١");
+    }
+
+    #[test]
+    fn untranslated_echo_is_skipped() {
+        let body = r#"{"responseData":{"translatedText":"good night"},"responseStatus":200,"matches":[{"translation":"good night"},{"translation":"gute Nacht"}]}"#;
+        assert_eq!(parse(body, "good night", "en", "de").unwrap().text, "gute Nacht");
+    }
+
+    #[test]
+    fn only_bad_answers_is_an_empty_translation() {
+        let body = r#"{"responseData":{"translatedText":""},"responseStatus":200,"matches":[{"translation":""}]}"#;
+        assert!(matches!(parse(body, "x", "en", "de"), Err(EngineError::BadResponse(_))));
+    }
 }
