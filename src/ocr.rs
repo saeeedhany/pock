@@ -430,11 +430,17 @@ pub fn read_screen(
     let panel = |at: (i32, i32)| panel_region(screen.data, screen.stride, screen.size, region, at);
     let Some(at) = click else {
         let text = block_text(&recognise(region, BLOCK_PSM)?);
-        let p = panel((region.x + region.w as i32 / 2, region.y + region.h as i32 / 2));
-        if !text.trim().is_empty() || p == region {
+        if !text.trim().is_empty() {
             return Ok(text);
         }
-        return Ok(block_text(&recognise(p, BLOCK_PSM)?));
+        let p = panel((region.x + region.w as i32 / 2, region.y + region.h as i32 / 2));
+        if p != region {
+            let text = block_text(&recognise(p, BLOCK_PSM)?);
+            if !text.trim().is_empty() {
+                return Ok(text);
+            }
+        }
+        return Ok(block_text(&recognise(region, LINE_PSM)?));
     };
     let mut line = |r: Region| -> Result<String, String> {
         let s = effective_scale((r.w, r.h), scale) as i32;
@@ -596,6 +602,21 @@ mod tests {
         })
         .unwrap();
         assert_eq!(text, "Near");
+    }
+
+    #[test]
+    fn box_read_falls_back_to_sparse_text() {
+        let d = canvas(400, 144, [230, 226, 212]);
+        let screen = Screen { data: &d, stride: 400 * 4, size: (400, 144) };
+        let dragged = Region { x: 20, y: 20, w: 300, h: 80 };
+        let mut asked = Vec::new();
+        let text = read_screen(&screen, dragged, None, 2, |r, psm| {
+            asked.push((r, psm));
+            Ok(if psm == LINE_PSM { vec![Word { text: "مرحبا".into(), left: 0, top: 0, width: 9, height: 9, block: 1, par: 1, line: 1, conf: 92.0 }] } else { vec![] })
+        })
+        .unwrap();
+        assert_eq!(asked, [(dragged, BLOCK_PSM), (dragged, LINE_PSM)]);
+        assert_eq!(text, "مرحبا");
     }
 
     #[test]
