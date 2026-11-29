@@ -91,7 +91,7 @@ pub fn parse(body: &str, source_text: &str, source: &str, target: &str) -> Resul
     }
     match status {
         Some(200) => {}
-        Some(403) if raw.contains("INVALID") => return Err(EngineError::Unsupported(raw.to_lowercase())),
+        Some(403) if raw.contains("INVALID") || raw.contains("DISTINCT") => return Err(EngineError::Unsupported(raw.to_lowercase())),
         Some(code) => return Err(EngineError::Http(code)),
         None => return Err(EngineError::BadResponse("missing status".to_string())),
     }
@@ -192,4 +192,10 @@ mod tests {
         assert_eq!(strip_markup("<g id=\"1\">bold</g> &lt;3 &quot;q&quot; it&#39;s"), "bold <3 \"q\" it's");
         assert_eq!(strip_markup("1 < 2 and 3 > 2"), "1 < 2 and 3 > 2");
     }
+    #[test]
+    fn same_language_pair_is_unsupported() {
+        let body = r#"{"responseData":{"translatedText":"PLEASE SELECT TWO DISTINCT LANGUAGES"},"responseStatus":"403"}"#;
+        assert!(matches!(parse(body, "x", "ar", "ar"), Err(EngineError::Unsupported(_))));
+    }
+
 }

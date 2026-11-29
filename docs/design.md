@@ -84,7 +84,7 @@ One binary, `pock`, with subcommands:
 3. `pock ocr` starts the area selector, runs OCR, and shows the popup with the result.
 4. `pock archive` opens the archive window.
 5. `pock translate [TEXT] [-s SRC] [-t TGT] [--engine NAME] [--json] [--lines] [--no-history]` translates TEXT or stdin and prints to stdout. Works without the daemon.
-6. `pock history [--search Q] [--lang PAIR] [--starred] [--limit N] [--json|--tsv]`, plus `pock history star ID`, `pock history delete ID`, `pock history clear`, `pock history export`.
+6. `pock history [--search Q] [--from LANG] [--to LANG] [--starred] [--since DATE] [--until DATE] [--limit N] [--json|--tsv|--csv]`, plus `pock history star ID`, `pock history delete ID`, `pock history clear`, `pock history export`.
 7. `pock speak TEXT [-l LANG]` plays pronunciation.
 8. `pock langs` lists language codes and names.
 

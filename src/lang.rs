@@ -255,7 +255,7 @@ pub fn detect(text: &str) -> Option<String> {
     let top_other_n = top_other.map_or(0, |(_, n)| n);
     let max = counts.latin.max(counts.arabic).max(counts.hebrew).max(top_other_n);
     if max == 0 {
-        return None;
+        return if text.chars().any(char::is_alphabetic) { from_whatlang(text).map(|(code, _)| code) } else { None };
     }
     if counts.arabic == max {
         return match from_whatlang(text) {
@@ -274,22 +274,21 @@ pub fn detect(text: &str) -> Option<String> {
     {
         return Some(code.to_string());
     }
-    if looks_english(text) {
-        return Some("en".to_string());
+    if let Some((code, true)) = from_whatlang(text) {
+        return Some(code);
     }
-    match from_whatlang(text) {
-        Some((code, true)) => Some(code),
-        _ => None,
-    }
+    looks_english(text).then(|| "en".to_string())
 }
 
 static ENGLISH_WORDS: &[&str] = &[
-    "the", "a", "an", "and", "or", "but", "of", "to", "in", "on", "at", "for", "with", "from", "by", "is", "are",
-    "was", "were", "be", "been", "am", "do", "does", "did", "have", "has", "had", "will", "would", "can", "could",
-    "should", "not", "no", "yes", "i", "you", "he", "she", "it", "we", "they", "me", "my", "your", "his", "her",
-    "its", "our", "their", "this", "that", "these", "those", "what", "which", "who", "how", "why", "when", "where",
-    "there", "here", "if", "then", "so", "just", "very", "all", "some", "any", "about", "into", "out", "up", "hello",
+    "the", "and", "of", "with", "from", "are", "were", "been", "does", "did", "have", "has", "had", "would",
+    "could", "should", "not", "yes", "you", "she", "they", "my", "your", "his", "its", "our", "their", "this",
+    "that", "these", "those", "what", "which", "who", "how", "why", "when", "where", "there", "here", "if",
+    "then", "just", "very", "some", "any", "about", "into", "hello", "thanks", "please", "it", "can", "we",
+    "is", "to", "be", "for",
 ];
+
+static AMBIGUOUS: &[&str] = &["is", "to", "be", "for", "it", "can", "we", "here"];
 
 fn looks_english(text: &str) -> bool {
     let words: Vec<String> = text
@@ -301,7 +300,8 @@ fn looks_english(text: &str) -> bool {
         return false;
     }
     let hits = words.iter().filter(|w| ENGLISH_WORDS.contains(&w.as_str())).count();
-    hits > 0 && hits * 5 >= words.len()
+    let strong = words.iter().filter(|w| ENGLISH_WORDS.contains(&w.as_str()) && !AMBIGUOUS.contains(&w.as_str())).count();
+    strong > 0 && (hits >= 2 || words.len() <= 2) && hits * 4 >= words.len()
 }
 
 #[cfg(test)]
@@ -343,4 +343,19 @@ mod tests {
         assert_eq!(mymemory_code("iw"), "he");
         assert_eq!(mymemory_code("ar"), "ar");
     }
+    #[test]
+    fn detect_other_scripts_through_whatlang() {
+        assert_eq!(detect("Привет, как у тебя дела сегодня?").as_deref(), Some("ru"));
+        assert_eq!(detect("你好，今天天气怎么样？我们去公园散步吧。").as_deref(), Some("zh-CN"));
+    }
+
+    #[test]
+    fn short_european_sentences_are_not_english() {
+        for s in ["Ich habe es so gemacht", "Io sono in casa", "No sé a dónde ir", "Eu vou a praia do Rio", "Je me suis perdu", "Hij is in de tuin"] {
+            assert_ne!(detect(s).as_deref(), Some("en"), "{s}");
+        }
+        assert_eq!(detect("hello").as_deref(), Some("en"));
+        assert_eq!(detect("The weather is nice today.").as_deref(), Some("en"));
+    }
+
 }

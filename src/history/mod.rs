@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::model::Translation;
 
-pub use search::{fts_query, normalize};
+pub use search::{fts_query, index_form, normalize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -157,8 +157,8 @@ impl Store {
                 t.text,
                 t.engine,
                 extra,
-                normalize(&t.source_text),
-                normalize(&t.text),
+                index_form(&t.source_text),
+                index_form(&t.text),
                 origin.as_str(),
                 now
             ],
@@ -420,4 +420,22 @@ mod tests {
         Store::open(&p).unwrap().record(&tr("x", "y", "en", "ar"), Origin::Cli, 1).unwrap();
         assert_eq!(Store::open(&p).unwrap().count().unwrap(), 1);
     }
+    #[test]
+    fn arabic_article_and_clitics_do_not_block_search() {
+        let s = store();
+        s.record(&tr("the book", "الكتاب", "en", "ar"), Origin::Cli, 1).unwrap();
+        s.record(&tr("with the book", "بالكتاب", "en", "ar"), Origin::Cli, 2).unwrap();
+        s.record(&tr("a book", "كتاب", "en", "ar"), Origin::Cli, 3).unwrap();
+        assert_eq!(s.search(&text_query("كتاب")).unwrap().len(), 3);
+        assert_eq!(s.search(&text_query("الكتاب")).unwrap().len(), 3);
+        assert_eq!(s.search(&text_query("ال")).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn pdf_presentation_forms_are_found() {
+        let s = store();
+        s.record(&tr("hello", "ﻣﺮﺣﺒﺎ", "en", "ar"), Origin::Cli, 1).unwrap();
+        assert_eq!(s.search(&text_query("مرحبا")).unwrap().len(), 1);
+    }
+
 }

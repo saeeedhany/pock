@@ -116,7 +116,7 @@ pub fn parse(body: &str, source_text: &str, target: &str) -> Result<Translation,
             source_translit = non_empty(str_of(s, "src_translit"));
         }
     }
-    if !found {
+    if !found || text.trim().is_empty() {
         return Err(EngineError::BadResponse("no translation in response".to_string()));
     }
 
@@ -239,4 +239,10 @@ mod tests {
         assert_eq!(status_error(429), EngineError::RateLimited);
         assert_eq!(status_error(503), EngineError::Http(503));
     }
+    #[test]
+    fn empty_translation_is_bad_response() {
+        let body = r#"{"sentences":[{"trans":"","orig":"x"}],"src":"en"}"#;
+        assert!(matches!(parse(body, "x", "ar"), Err(EngineError::BadResponse(_))));
+    }
+
 }

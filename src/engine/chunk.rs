@@ -45,13 +45,22 @@ fn find_cut(s: &str, max_bytes: usize) -> usize {
 pub fn join(sources: &[&str], translations: &[String]) -> String {
     let mut out = String::new();
     for (source, translation) in sources.iter().zip(translations) {
-        let trailing = &source[source.trim_end().len()..];
-        if trailing.is_empty() {
-            out.push_str(translation);
-        } else {
-            out.push_str(translation.trim_end());
-            out.push_str(trailing);
+        if source.trim().is_empty() {
+            out.push_str(source);
+            continue;
         }
+        let leading = &source[..source.len() - source.trim_start().len()];
+        let trailing = &source[source.trim_end().len()..];
+        let mut body = translation.as_str();
+        if !leading.is_empty() {
+            body = body.trim_start();
+        }
+        if !trailing.is_empty() {
+            body = body.trim_end();
+        }
+        out.push_str(leading);
+        out.push_str(body);
+        out.push_str(trailing);
     }
     out
 }
@@ -106,4 +115,10 @@ mod tests {
         assert_eq!(join(&["Hi.\n", "Bye."], &["A.\n".into(), "B.".into()]), "A.\nB.");
         assert_eq!(join(&["Hi.\n\n", "Bye."], &["A.".into(), "B.".into()]), "A.\n\nB.");
     }
+    #[test]
+    fn join_restores_leading_whitespace() {
+        assert_eq!(split("Para one.\n\nPara two.", 10), vec!["Para one.\n", "\nPara two."]);
+        assert_eq!(join(&["Para one.\n", "\nPara two."], &["A.".into(), "B.".into()]), "A.\n\nB.");
+    }
+
 }

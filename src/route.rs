@@ -3,11 +3,12 @@ use crate::engine::{Chain, ChainError, Request};
 use crate::lang;
 use crate::model::Translation;
 
-pub fn pick_target(text: &str, explicit: Option<&str>, langs: &Languages) -> String {
+pub fn pick_target(text: &str, source: Option<&str>, explicit: Option<&str>, langs: &Languages) -> String {
     if let Some(t) = explicit {
         return t.to_string();
     }
-    match (&langs.secondary, lang::detect(text)) {
+    let detected = source.map(str::to_string).or_else(|| lang::detect(text));
+    match (&langs.secondary, detected) {
         (Some(secondary), Some(detected)) if detected == langs.primary => secondary.clone(),
         _ => langs.primary.clone(),
     }
@@ -20,7 +21,7 @@ pub fn translate_routed(
     explicit_target: Option<&str>,
     langs: &Languages,
 ) -> Result<Translation, ChainError> {
-    let target = pick_target(text, explicit_target, langs);
+    let target = pick_target(text, source, explicit_target, langs);
     let first = chain.translate(&Request { text, source, target: &target })?;
     if explicit_target.is_none()
         && target == langs.primary
@@ -72,22 +73,22 @@ mod tests {
 
     #[test]
     fn english_goes_to_arabic() {
-        assert_eq!(pick_target("hello world, how are you today?", None, &ar_en()), "ar");
+        assert_eq!(pick_target("hello world, how are you today?", None, None, &ar_en()), "ar");
     }
 
     #[test]
     fn arabic_goes_to_english() {
-        assert_eq!(pick_target("مرحبا بالعالم", None, &ar_en()), "en");
+        assert_eq!(pick_target("مرحبا بالعالم", None, None, &ar_en()), "en");
     }
 
     #[test]
     fn explicit_wins() {
-        assert_eq!(pick_target("hello", Some("fr"), &ar_en()), "fr");
+        assert_eq!(pick_target("hello", None, Some("fr"), &ar_en()), "fr");
     }
 
     #[test]
     fn no_secondary_stays_primary() {
-        assert_eq!(pick_target("مرحبا", None, &Languages { primary: "ar".into(), secondary: None }), "ar");
+        assert_eq!(pick_target("مرحبا", None, None, &Languages { primary: "ar".into(), secondary: None }), "ar");
     }
 
     #[test]
@@ -111,4 +112,12 @@ mod tests {
         translate_routed(&c, "ana bahebak", None, Some("ar"), &ar_en()).unwrap();
         assert_eq!(*targets.lock().unwrap(), vec!["ar"]);
     }
+    #[test]
+    fn explicit_source_drives_target() {
+        let (c, targets) = chain("ar");
+        let t = translate_routed(&c, "ana bahebak", Some("ar"), None, &ar_en()).unwrap();
+        assert_eq!(*targets.lock().unwrap(), vec!["en"]);
+        assert_eq!(t.target_lang, "en");
+    }
+
 }

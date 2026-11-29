@@ -62,6 +62,13 @@ fn row(e: &Entry) -> [String; 7] {
     ]
 }
 
+fn csv_io(e: csv::Error) -> io::Error {
+    match e.into_kind() {
+        csv::ErrorKind::Io(e) => e,
+        other => io::Error::other(format!("{other:?}")),
+    }
+}
+
 pub fn write_history(out: &mut dyn Write, entries: &[Entry], format: HistoryFormat) -> io::Result<()> {
     match format {
         HistoryFormat::Plain => {
@@ -84,9 +91,9 @@ pub fn write_history(out: &mut dyn Write, entries: &[Entry], format: HistoryForm
         }
         HistoryFormat::Csv => {
             let mut w = csv::Writer::from_writer(&mut *out);
-            w.write_record(HEADER).map_err(io::Error::other)?;
+            w.write_record(HEADER).map_err(csv_io)?;
             for e in entries {
-                w.write_record(row(e)).map_err(io::Error::other)?;
+                w.write_record(row(e)).map_err(csv_io)?;
             }
             w.flush()
         }
@@ -106,4 +113,21 @@ mod tests {
     fn single_line_collapses_whitespace() {
         assert_eq!(single_line("line one\nline\ttwo  \n"), "line one line two");
     }
+    struct Closed;
+
+    impl Write for Closed {
+        fn write(&mut self, _: &[u8]) -> io::Result<usize> {
+            Err(io::Error::from(io::ErrorKind::BrokenPipe))
+        }
+        fn flush(&mut self) -> io::Result<()> {
+            Ok(())
+        }
+    }
+
+    #[test]
+    fn csv_keeps_broken_pipe_kind() {
+        let e = write_history(&mut Closed, &[], HistoryFormat::Csv).unwrap_err();
+        assert_eq!(e.kind(), io::ErrorKind::BrokenPipe);
+    }
+
 }
