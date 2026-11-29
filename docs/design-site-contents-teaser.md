@@ -7,8 +7,7 @@ Two changes. The bar's eight section links wrap into a mess on phones, and the o
 ## Contents
 
 1. The bar keeps `pock` on the left and `github` on the right, with nothing between them, at every width. `github` stays visible on phones.
-2. Under the hero, a numbered contents block in mono: `01 translate`, `02 follow`, `03 screen`, `04 keys`, `05 terminal`, `06 history`, `07 themes`, `08 install`, each linking to its section. It is a `nav` labelled contents.
-3. Wide screens show it in four columns, phones in two. No JavaScript needed.
+2. No section links anywhere: the page is short enough to scroll. A contents block under the hero was built and then dropped by the owner.
 
 ## Teaser
 
@@ -20,7 +19,7 @@ Two changes. The bar's eight section links wrap into a mess on phones, and the o
 
 ## Approaches
 
-1. Contents: a block under the hero (picked) or a sticky rail beside the page. The rail would need the column to shrink, which changes the layout just approved, and phones would still need the block.
+1. Contents: a block under the hero, a sticky rail beside the page, or nothing. The block was built first; the owner preferred nothing, since scrolling reaches every section.
 2. Teaser: cut from the existing clips (picked) or a new recording made for it. A new recording flows better but costs new staging for every scene.
 
 ## Calls made while writing this

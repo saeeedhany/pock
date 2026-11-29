@@ -141,14 +141,6 @@ test("with javascript the clips use the page's own buttons", async () => {
   await context.close();
 });
 
-test("every contents link is on screen on a phone", async () => {
-  const { context, page } = await open({ viewport: { width: 390, height: 844 } });
-  const boxes = await page.$$eval("nav.contents a", (as) => as.map((a) => { const r = a.getBoundingClientRect(); return [a.textContent, r.left, r.right]; }));
-  assert.equal(boxes.length, 8);
-  for (const [name, left, right] of boxes) assert.ok(left >= 0 && right <= 390, `${name} at ${left}..${right}`);
-  await context.close();
-});
-
 test("the bar holds only pock and github", async () => {
   for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
     const { context, page } = await open({ viewport });
@@ -156,18 +148,6 @@ test("the bar holds only pock and github", async () => {
     assert.deepEqual(links, [["pock", true], ["github", true]], `${viewport.width}`);
     await context.close();
   }
-});
-
-test("the contents list every section in order", async () => {
-  const { context, page } = await open();
-  assert.equal(await page.getAttribute("nav.contents", "aria-label"), "contents");
-  const items = await page.$$eval("nav.contents a", (as) => as.map((a) => [a.getAttribute("href"), a.textContent.replace(/\s+/g, " ").trim()]));
-  assert.deepEqual(items, [
-    ["#translate", "01 translate"], ["#follow", "02 follow"], ["#ocr", "03 screen"], ["#keys", "04 keys"],
-    ["#cli", "05 terminal"], ["#history", "06 history"], ["#themes", "07 themes"], ["#install", "08 install"],
-  ]);
-  for (const [href] of items) assert.ok(await page.$(href), `${href} exists`);
-  await context.close();
 });
 
 test("every clip can be opened full screen", async () => {
@@ -252,16 +232,4 @@ test("the hero has no popup copy", async () => {
   const { context, page } = await open();
   assert.equal(await page.$$eval(".popup", (p) => p.length), 0);
   await context.close();
-});
-
-test("a contents jump shows the heading below the bar", async () => {
-  for (const viewport of [{ width: 1440, height: 900 }, { width: 390, height: 844 }]) {
-    const { context, page } = await open({ viewport, reducedMotion: "reduce" });
-    await page.click("nav.contents a[href='#themes']");
-    await page.waitForTimeout(400);
-    const bar = await page.$eval(".bar", (b) => b.getBoundingClientRect().bottom);
-    const head = await page.$eval("#themes h2", (h) => h.getBoundingClientRect().top);
-    assert.ok(head >= bar, `${viewport.width}: heading at ${head}, bar ends at ${bar}`);
-    await context.close();
-  }
 });
