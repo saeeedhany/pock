@@ -73,11 +73,29 @@ test("reduced motion shows posters and play buttons", async () => {
   await page.waitForTimeout(1200);
   const states = await page.$$eval("video", (vs) => vs.map((v) => !v.paused));
   assert.ok(states.every((p) => !p), "no clip may autoplay");
-  const buttons = await page.$$eval("figure button.play", (bs) => bs.filter((b) => b.offsetParent !== null).length);
-  assert.equal(buttons, states.length);
-  await page.click("#top figure button.play");
+  const labels = await page.$$eval("figure button.toggle", (bs) => bs.filter((b) => b.offsetParent !== null).map((b) => b.textContent.trim()));
+  assert.deepEqual(labels, states.map(() => "play"));
+  await page.click("#top figure button.toggle");
   await page.waitForTimeout(800);
   assert.equal(await playing(page, "top"), true, "play button starts the clip");
+  assert.equal(await page.textContent("#top figure button.toggle"), "pause");
+  await context.close();
+});
+
+test("every clip can be paused from the keyboard", async () => {
+  const { context, page } = await open();
+  await page.waitForTimeout(1500);
+  const names = await page.$$eval("figure button.toggle", (bs) => bs.map((b) => b.getAttribute("aria-label")));
+  assert.equal(new Set(names).size, 8, `labels must be distinct: ${names}`);
+  assert.equal(await playing(page, "top"), true);
+  await page.focus("#top figure button.toggle");
+  await page.keyboard.press("Enter");
+  await page.waitForTimeout(300);
+  assert.equal(await playing(page, "top"), false, "enter pauses the clip");
+  assert.match(await page.getAttribute("#top figure button.toggle", "aria-label"), /^play /);
+  await page.keyboard.press("Space");
+  await page.waitForTimeout(500);
+  assert.equal(await playing(page, "top"), true, "space plays it again");
   await context.close();
 });
 
@@ -97,5 +115,12 @@ test("no third party requests and every clip is described", async () => {
   for (const h of hosts) assert.ok(allowed.has(h), `unexpected request to ${h}`);
   const labels = await page.$$eval("video", (vs) => vs.map((v) => (v.getAttribute("aria-label") || "").length));
   assert.ok(labels.length === 8 && labels.every((n) => n > 20), `labels: ${labels}`);
+  await context.close();
+});
+
+test("install shows both dwm bindings", async () => {
+  const { context, page } = await open();
+  const text = await page.textContent("#install");
+  assert.ok(text.includes('SHCMD("pock popup")') && text.includes('SHCMD("pock ocr")'), "both bindings");
   await context.close();
 });

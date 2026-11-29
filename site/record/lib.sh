@@ -47,10 +47,19 @@ apply_theme() {
   xsetroot -solid "$(theme_value "$t" bg)"
 }
 
+signal_demo() {
+  local sig=$1 name=$2 pid
+  for pid in $(pgrep -x "$name"); do
+    if tr '\0' '\n' <"/proc/$pid/environ" 2>/dev/null | grep -qx "DISPLAY=:77"; then
+      kill "-$sig" "$pid" 2>/dev/null || true
+    fi
+  done
+}
+
 recolour() {
   apply_theme "$1"
-  pkill -HUP -x dwm || true
-  pkill -USR1 -x st || true
+  signal_demo HUP dwm
+  signal_demo USR1 st
   status "$STATUS_TEXT"
   demo_env "$POCK_BIN" reload >/dev/null
 }

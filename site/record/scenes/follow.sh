@@ -18,7 +18,7 @@ tap space
 pause 700
 glide 700 648 700
 press
-glide 1000 760 1100
+glide 1000 680 1100
 release
 pause 500
 glide 700 560 800

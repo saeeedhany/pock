@@ -3,24 +3,37 @@ document.documentElement.classList.toggle("motion", !reduced);
 
 const play = (v) => v.play().catch(() => {});
 
+const label = (video, button) => {
+  const verb = video.paused ? "play" : "pause";
+  button.textContent = verb;
+  button.setAttribute("aria-label", `${verb} the ${button.dataset.clip} clip`);
+};
+
 for (const figure of document.querySelectorAll("figure")) {
   const video = figure.querySelector("video");
-  const button = figure.querySelector("button.play");
-  if (!video) continue;
-  video.addEventListener("click", () => (video.paused ? play(video) : video.pause()));
-  if (reduced && button) {
-    button.hidden = false;
-    button.addEventListener("click", () => play(video));
-    video.addEventListener("play", () => (button.hidden = true));
-    video.addEventListener("pause", () => (button.hidden = false));
-  }
+  const button = figure.querySelector("button.toggle");
+  if (!video || !button) continue;
+  const toggle = () => {
+    if (video.paused) {
+      delete video.dataset.held;
+      play(video);
+    } else {
+      video.dataset.held = "1";
+      video.pause();
+    }
+  };
+  button.addEventListener("click", toggle);
+  video.addEventListener("click", toggle);
+  video.addEventListener("play", () => label(video, button));
+  video.addEventListener("pause", () => label(video, button));
+  label(video, button);
 }
 
 if (!reduced) {
   const watcher = new IntersectionObserver(
     (entries) => {
       for (const e of entries) {
-        if (e.isIntersecting) play(e.target);
+        if (e.isIntersecting && !e.target.dataset.held) play(e.target);
         else e.target.pause();
       }
     },

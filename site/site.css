@@ -151,19 +151,19 @@ video {
   cursor: pointer;
 }
 figcaption { margin-top: 10px; color: var(--fg1); font-size: 14px; }
-.play {
+.toggle {
   position: absolute;
-  top: calc(50% - 40px);
-  left: calc(50% - 44px);
-  width: 88px;
-  height: 44px;
-  border: 1px solid var(--accent);
-  border-radius: 22px;
-  background: rgba(22, 23, 23, 0.86);
-  color: var(--accent);
-  font: 14px var(--mono);
+  top: 12px;
+  right: 12px;
+  padding: 5px 12px;
+  border: 1px solid var(--line2);
+  border-radius: 14px;
+  background: rgba(22, 23, 23, 0.82);
+  color: var(--fg1);
+  font: 12px/1.2 var(--mono);
   cursor: pointer;
 }
+.toggle:hover, .toggle:focus-visible { color: var(--accent); border-color: var(--accent); }
 
 .steps { margin: 26px 0 0; padding: 0; list-style: none; counter-reset: step; }
 .steps > li { position: relative; padding-left: 40px; margin-bottom: 26px; counter-increment: step; }

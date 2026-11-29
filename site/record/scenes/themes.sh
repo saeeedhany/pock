@@ -8,7 +8,7 @@ glide 4 40 400
 press
 glide 700 40 700
 release
-xdotool mousemove 620 160
+xdotool mousemove 560 160
 pause 400
 tap super+a
 pause 1800

@@ -52,7 +52,7 @@
       <source src="media/hero.webm" type="video/webm">
       <source src="media/hero.mp4" type="video/mp4">
     </video>
-    <button class="play" type="button" hidden>play</button>
+    <button class="toggle" type="button" data-clip="intro">play</button>
     <figcaption>select, press super+a, read. escape closes it.</figcaption>
   </figure>
 </section>
@@ -72,7 +72,7 @@
       <source src="media/translate.webm" type="video/webm">
       <source src="media/translate.mp4" type="video/mp4">
     </video>
-    <button class="play" type="button" hidden>play</button>
+    <button class="toggle" type="button" data-clip="translate">play</button>
     <figcaption>one word with its dictionary, then an arabic question into english and french.</figcaption>
   </figure>
 </section>
@@ -91,7 +91,7 @@
       <source src="media/follow.webm" type="video/webm">
       <source src="media/follow.mp4" type="video/mp4">
     </video>
-    <button class="play" type="button" hidden>play</button>
+    <button class="toggle" type="button" data-clip="follow">play</button>
     <figcaption>a dot in the corner means it is pinned.</figcaption>
   </figure>
 </section>
@@ -112,7 +112,7 @@
       <source src="media/ocr.webm" type="video/webm">
       <source src="media/ocr.mp4" type="video/mp4">
     </video>
-    <button class="play" type="button" hidden>play</button>
+    <button class="toggle" type="button" data-clip="screen reading">play</button>
     <figcaption>a label in an app, an arabic heading in a picture, and a quick fix with e.</figcaption>
   </figure>
 </section>
@@ -137,7 +137,7 @@
       <source src="media/keys.webm" type="video/webm">
       <source src="media/keys.mp4" type="video/mp4">
     </video>
-    <button class="play" type="button" hidden>play</button>
+    <button class="toggle" type="button" data-clip="keys">play</button>
     <figcaption>scroll, copy, swap. speaking is the one thing a silent clip cannot show.</figcaption>
   </figure>
 </section>
@@ -152,7 +152,7 @@
       <source src="media/cli.webm" type="video/webm">
       <source src="media/cli.mp4" type="video/mp4">
     </video>
-    <button class="play" type="button" hidden>play</button>
+    <button class="toggle" type="button" data-clip="terminal">play</button>
     <figcaption>arguments, pipes and json.</figcaption>
   </figure>
 </section>
@@ -167,7 +167,7 @@
       <source src="media/history.webm" type="video/webm">
       <source src="media/history.mp4" type="video/mp4">
     </video>
-    <button class="play" type="button" hidden>play</button>
+    <button class="toggle" type="button" data-clip="history">play</button>
     <figcaption>list, search, export.</figcaption>
   </figure>
 </section>
@@ -182,7 +182,7 @@
       <source src="media/themes.webm" type="video/webm">
       <source src="media/themes.mp4" type="video/mp4">
     </video>
-    <button class="play" type="button" hidden>play</button>
+    <button class="toggle" type="button" data-clip="themes">play</button>
     <figcaption>black, blue, gruvbox, white.</figcaption>
   </figure>
 </section>
@@ -208,7 +208,9 @@
 
 super + shift + a
     pock ocr</code></pre>
-      <p class="note">in dwm: <code>{ MODKEY, XK_a, spawn, SHCMD("pock popup") }</code></p>
+      <p class="note">or in dwm's <code>config.h</code></p>
+      <pre><code>{ MODKEY,           XK_a, spawn, SHCMD("pock popup") },
+{ MODKEY|ShiftMask, XK_a, spawn, SHCMD("pock ocr") },</code></pre>
     </li>
     <li>
       <p>tell pock your languages in <code>~/.config/pock/config.toml</code></p>

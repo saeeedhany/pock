@@ -37,5 +37,20 @@ bash "$REC/record.sh" broken >/dev/null 2>&1 && fail "record.sh broken exited ze
 [[ -z "$(leftovers)" ]] || fail "left running after broken: $(leftovers | paste -sd' ')"
 ls "$SITE"/media/broken.* >/dev/null 2>&1 && fail "half written broken clip in media"
 
+decoys=$(mktemp -d)
+cp /usr/bin/sleep "$decoys/st"
+cp /usr/bin/sleep "$decoys/dwm"
+"$decoys/st" 120 &
+st_decoy=$!
+"$decoys/dwm" 120 &
+dwm_decoy=$!
+printf 'recolour blue\nrecolour black\n' > "$REC/scenes/recolour.sh"
+bash "$REC/record.sh" recolour >/dev/null 2>&1 || fail "record.sh recolour exited non zero"
+kill -0 "$st_decoy" 2>/dev/null || fail "recolour signalled an st outside the demo"
+kill -0 "$dwm_decoy" 2>/dev/null || fail "recolour signalled a dwm outside the demo"
+kill "$st_decoy" "$dwm_decoy" 2>/dev/null
+wait "$st_decoy" "$dwm_decoy" 2>/dev/null
+rm -rf "$decoys" "$REC/scenes/recolour.sh"
+
 rm -f "$REC/scenes/broken.sh" "$SITE"/media/smoke.* "$SITE"/media/broken.*
 [[ $fails -eq 0 ]] && echo "harness: ok" || { echo "harness: $fails failed"; exit 1; }
