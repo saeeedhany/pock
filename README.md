@@ -6,6 +6,8 @@ Select text in any program, press your shortcut, and a popup next to the mouse s
 
 ## Install
 
+On Arch Linux, from the AUR: `yay -S pock` builds it from source, and `yay -S pock-bin` takes the prebuilt binary.
+
 With rust:
 
 ```sh
