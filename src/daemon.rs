@@ -10,17 +10,19 @@ use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt as _, EventMask,
 use x11rb::rust_connection::RustConnection;
 
 use crate::app::MAX_INPUT_BYTES;
-use crate::config::{self, Config};
+use crate::config::{self, Config, OcrConfig};
 use crate::engine::{self, Chain};
 use crate::history::Store;
 use crate::ipc::{Request, Response, Server};
 use crate::model::Translation;
+use crate::ocr::{self, Region};
 use crate::popup::render::{Frame, Renderer, hit, to_bgra};
 use crate::popup::motion::Motion;
-use crate::popup::{Action, Controller, Effect, PickerInput, SCROLL_STEP};
+use crate::popup::{Action, Controller, Effect, NO_TEXT, PickerInput, SCROLL_STEP};
 use crate::route;
 use crate::speech::Speaker;
 use crate::theme::{self, Theme};
+use crate::x11::overlay::{self, Capture, Gesture, Overlay};
 use crate::x11::{self, Atoms, Bindings, Clipboard, KeyIntent, Keymap, Monitor, PopupWindow, Which, X11Error};
 
 const SELECTION_TIMEOUT: Duration = Duration::from_millis(300);
@@ -32,6 +34,8 @@ const KEY_KP_ENTER: u32 = 0xff8d;
 const KEY_BACKSPACE: u32 = 0xff08;
 const KEY_UP: u32 = 0xff52;
 const KEY_DOWN: u32 = 0xff54;
+const KEY_U: u32 = 0x75;
+const CANCELLED: &str = "cancelled";
 
 #[derive(Debug, thiserror::Error)]
 pub enum DaemonError {
@@ -55,6 +59,15 @@ enum Msg {
     Ipc(Request, Sender<Response>),
     Translated(u64, Box<Result<Translation, String>>),
     SpeechFailed(String),
+    Recognized(u64, Result<String, String>),
+}
+
+struct OcrSession {
+    overlay: Overlay,
+    capture: Capture,
+    press: Option<(i16, i16)>,
+    drag_to: Option<(i16, i16)>,
+    reply: Option<Sender<Response>>,
 }
 
 struct Waker {
@@ -106,6 +119,7 @@ struct Daemon {
     monitors: Vec<Monitor>,
     pointer_moved: bool,
     raw_motion: bool,
+    ocr: Option<OcrSession>,
 }
 
 fn now() -> i64 {
@@ -165,12 +179,14 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
         if req == Request::Ping {
             return Response::ok();
         }
+        let waits = matches!(req, Request::Ocr { print: true });
         let (reply_tx, reply_rx) = channel();
         if ipc_tx.send(Msg::Ipc(req, reply_tx)).is_err() {
             return Response::error("daemon is shutting down");
         }
         ipc_waker.wake();
-        reply_rx.recv_timeout(Duration::from_secs(10)).unwrap_or_else(|_| Response::error("daemon did not answer"))
+        let answer = if waits { reply_rx.recv().ok() } else { reply_rx.recv_timeout(Duration::from_secs(10)).ok() };
+        answer.unwrap_or_else(|| Response::error("daemon did not answer"))
     });
 
     let mut daemon = Daemon {
@@ -200,6 +216,7 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
         monitors: Vec::new(),
         pointer_moved: false,
         raw_motion: false,
+        ocr: None,
     };
     daemon.event_loop()
 }
@@ -226,14 +243,19 @@ impl Daemon {
             {
                 eprintln!("pock: {e}");
             }
+            self.update_box();
         }
     }
 
     fn drain_messages(&mut self) -> Result<bool, DaemonError> {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
+                Msg::Ipc(Request::Ocr { print }, reply) => self.start_ocr(Some(reply), print),
                 Msg::Ipc(req, reply) => {
                     let quit = req == Request::Quit;
+                    if quit && self.ocr.is_some() {
+                        self.cancel_ocr(CANCELLED);
+                    }
                     let response = self.handle_request(req);
                     let _ = reply.send(response);
                     if quit {
@@ -242,6 +264,10 @@ impl Daemon {
                 }
                 Msg::Translated(id, result) => {
                     let effects = self.controller.translated(id, *result);
+                    self.run(effects);
+                }
+                Msg::Recognized(id, result) => {
+                    let effects = self.controller.recognized(id, result);
                     self.run(effects);
                 }
                 Msg::SpeechFailed(message) => {
@@ -269,6 +295,7 @@ impl Daemon {
                 }
                 Err(e) => Response::error(e.to_string()),
             },
+            Request::Ocr { .. } => Response::error("bad request"),
             Request::Popup { text } => match self.open(text) {
                 Ok(()) => Response::ok(),
                 Err(e) => Response::error(e.to_string()),
@@ -277,21 +304,182 @@ impl Daemon {
     }
 
     fn open(&mut self, text: Option<String>) -> Result<(), DaemonError> {
-        self.anchor = x11::pointer(self.conn.as_ref(), self.root)?;
-        self.monitors = x11::monitors(self.conn.as_ref(), self.root)?;
-        self.monitor = x11::monitor_at(&self.monitors, self.anchor);
-        self.rounded = self.window.is_argb() && x11::compositor_running(self.conn.as_ref(), self.screen).unwrap_or(false);
+        if self.ocr.is_some() {
+            self.cancel_ocr(CANCELLED);
+        }
+        let anchor = x11::pointer(self.conn.as_ref(), self.root)?;
+        self.place_at(anchor)?;
         let text = match text {
             Some(t) => Some(t),
             None => self.read_selection_text()?,
         };
-        self.motion.reset();
         let effects = self.controller.open(text);
+        self.show_popup(effects)
+    }
+
+    fn place_at(&mut self, anchor: (i16, i16)) -> Result<(), DaemonError> {
+        self.anchor = anchor;
+        self.monitors = x11::monitors(self.conn.as_ref(), self.root)?;
+        self.monitor = x11::monitor_at(&self.monitors, self.anchor);
+        self.rounded = self.window.is_argb() && x11::compositor_running(self.conn.as_ref(), self.screen).unwrap_or(false);
+        self.motion.reset();
+        Ok(())
+    }
+
+    fn show_popup(&mut self, effects: Vec<Effect>) -> Result<(), DaemonError> {
         self.run(effects);
         if self.window.is_visible() && !x11::grab_keyboard(self.conn.as_ref(), self.window.id, GRAB_ATTEMPTS)? {
             eprintln!("pock: warning: could not grab the keyboard, use the mouse to close the popup");
         }
         Ok(())
+    }
+
+    fn start_ocr(&mut self, reply: Option<Sender<Response>>, print: bool) {
+        if self.ocr.is_some() {
+            if let Some(r) = reply {
+                let _ = r.send(if print { Response::error("the screen is already frozen") } else { Response::ok() });
+            }
+            return;
+        }
+        let effects = self.controller.dismiss();
+        self.run(effects);
+        let opened = overlay::capture_root(self.conn.as_ref(), self.root)
+            .and_then(|capture| Overlay::open(self.conn.as_ref(), self.screen, &capture, self.settings.theme.accent).map(|o| (o, capture)));
+        match opened {
+            Ok((overlay, capture)) => {
+                let reply = match reply {
+                    Some(r) if !print => {
+                        let _ = r.send(Response::ok());
+                        None
+                    }
+                    other => other,
+                };
+                self.ocr = Some(OcrSession { overlay, capture, press: None, drag_to: None, reply });
+            }
+            Err(e) => self.ocr_failed(reply, e.to_string()),
+        }
+    }
+
+    fn ocr_failed(&mut self, reply: Option<Sender<Response>>, message: String) {
+        if let Some(r) = reply {
+            let _ = r.send(Response::error(message));
+            return;
+        }
+        if message == CANCELLED {
+            return;
+        }
+        let shown = x11::pointer(self.conn.as_ref(), self.root).map_err(DaemonError::from).and_then(|p| {
+            self.place_at(p)?;
+            let mut effects = self.controller.reading();
+            if let Some(id) = self.controller.current_id() {
+                effects.extend(self.controller.recognized(id, Err(message.clone())));
+            }
+            self.show_popup(effects)
+        });
+        if let Err(e) = shown {
+            eprintln!("pock: {message}: {e}");
+        }
+    }
+
+    fn cancel_ocr(&mut self, message: &str) {
+        let Some(s) = self.ocr.take() else { return };
+        if let Err(e) = s.overlay.close(self.conn.as_ref()) {
+            eprintln!("pock: {e}");
+        }
+        self.ocr_failed(s.reply, message.to_string());
+    }
+
+    fn update_box(&mut self) {
+        let Some(s) = self.ocr.as_mut() else { return };
+        let (Some(press), Some(to)) = (s.press, s.drag_to.take()) else { return };
+        let region = match overlay::gesture(press, to) {
+            Gesture::Box(r) => Some(r),
+            Gesture::Line(_) => None,
+        };
+        if let Err(e) = s.overlay.show_box(self.conn.as_ref(), region) {
+            self.cancel_ocr(&e.to_string());
+        }
+    }
+
+    fn finish_ocr(&mut self, release: (i16, i16)) {
+        let Some(s) = self.ocr.take() else { return };
+        let OcrSession { overlay, capture, press, reply, .. } = s;
+        if let Err(e) = overlay.close(self.conn.as_ref()) {
+            eprintln!("pock: {e}");
+        }
+        let monitors = x11::monitors(self.conn.as_ref(), self.root).unwrap_or_default();
+        let (region, click) = match overlay::gesture(press.unwrap_or(release), release) {
+            Gesture::Line(p) => {
+                let (band, at) = ocr::line_target(p, &monitors);
+                (band, Some(at))
+            }
+            Gesture::Box(r) => (r, None),
+        };
+        let cfg = self.settings.config.ocr.clone();
+        match reply {
+            Some(r) => {
+                std::thread::spawn(move || {
+                    let answer = match read_region(&capture, region, click, &cfg) {
+                        Ok(text) if text.trim().is_empty() => Response::error(NO_TEXT),
+                        Ok(text) => Response::text(text.trim()),
+                        Err(e) => Response::error(e),
+                    };
+                    let _ = r.send(answer);
+                });
+            }
+            None => {
+                let shown = self.place_at(release).and_then(|()| {
+                    let effects = self.controller.reading();
+                    self.show_popup(effects)
+                });
+                if let Err(e) = shown {
+                    eprintln!("pock: {e}");
+                }
+                let Some(id) = self.controller.current_id() else { return };
+                let (tx, waker) = (self.tx.clone(), self.waker.clone());
+                std::thread::spawn(move || {
+                    let result = read_region(&capture, region, click, &cfg);
+                    if tx.send(Msg::Recognized(id, result)).is_ok() {
+                        waker.wake();
+                    }
+                });
+            }
+        }
+    }
+
+    fn overlay_event(&mut self, ev: &Event) -> bool {
+        let Some(s) = self.ocr.as_mut() else { return false };
+        let id = s.overlay.id;
+        match ev {
+            Event::ButtonPress(b) if b.event == id => {
+                match b.detail {
+                    1 => s.press = Some((b.root_x, b.root_y)),
+                    3 => self.cancel_ocr(CANCELLED),
+                    _ => {}
+                }
+                true
+            }
+            Event::MotionNotify(m) if m.event == id => {
+                if s.press.is_some() {
+                    s.drag_to = Some((m.root_x, m.root_y));
+                }
+                true
+            }
+            Event::ButtonRelease(b) if b.event == id => {
+                if b.detail == 1 && s.press.is_some() {
+                    self.finish_ocr((b.root_x, b.root_y));
+                }
+                true
+            }
+            Event::KeyPress(k) if k.event == id => {
+                if self.keymap.keysym(k.detail, false, 0) == KEY_ESCAPE {
+                    self.cancel_ocr(CANCELLED);
+                }
+                true
+            }
+            Event::KeyRelease(_) | Event::EnterNotify(_) | Event::LeaveNotify(_) => true,
+            _ => false,
+        }
     }
 
     fn read_selection_text(&mut self) -> Result<Option<String>, DaemonError> {
@@ -429,6 +617,9 @@ impl Daemon {
     }
 
     fn handle_event(&mut self, ev: Event) -> Result<(), DaemonError> {
+        if self.overlay_event(&ev) {
+            return Ok(());
+        }
         match ev {
             Event::SelectionRequest(r) => self.clipboard.handle_request(self.conn.as_ref(), &self.atoms, &r)?,
             Event::SelectionClear(c) => self.clipboard.handle_clear(&c),
@@ -443,6 +634,13 @@ impl Daemon {
                 let mods = u16::from(k.state);
                 let shift = mods & (x11::MOD_SHIFT | x11::MOD_LOCK) != 0;
                 let sym = self.keymap.keysym(k.detail, shift, 0);
+                let (picking, editing) = self.controller.popup().map_or((false, false), |p| (p.picker.is_some(), p.edit.is_some()));
+                let typing = |c: &mut Controller, input: PickerInput| if editing { c.edit_input(input) } else { c.picker_input(input) };
+                if (picking || editing) && mods & x11::MOD_CONTROL != 0 && (sym | 0x20) == KEY_U {
+                    let effects = typing(&mut self.controller, PickerInput::Clear);
+                    self.run(effects);
+                    return Ok(());
+                }
                 match x11::classify(sym, mods, self.settings.bindings.popup_chord(), self.settings.bindings.ocr_chord()) {
                     KeyIntent::Popup => {
                         if let Err(e) = self.open(None) {
@@ -450,24 +648,29 @@ impl Daemon {
                         }
                         return Ok(());
                     }
-                    KeyIntent::Foreign | KeyIntent::Ocr => {
+                    KeyIntent::Ocr => {
+                        self.start_ocr(None, false);
+                        return Ok(());
+                    }
+                    KeyIntent::Foreign => {
                         let effects = self.controller.dismiss();
                         self.run(effects);
                         return Ok(());
                     }
                     KeyIntent::Plain => {}
                 }
-                if self.controller.popup().is_some_and(|p| p.picker.is_some()) {
+                if picking || editing {
+                    let text_sym = self.keymap.keysym(k.detail, shift, x11::event_group(mods));
                     let input = match sym {
                         KEY_ESCAPE => Some(PickerInput::Cancel),
                         KEY_RETURN | KEY_KP_ENTER => Some(PickerInput::Enter),
                         KEY_BACKSPACE => Some(PickerInput::Backspace),
                         KEY_UP => Some(PickerInput::Up),
                         KEY_DOWN => Some(PickerInput::Down),
-                        other => x11::keysym_char(other).map(PickerInput::Char),
+                        _ => x11::keysym_char(text_sym).map(PickerInput::Char),
                     };
                     if let Some(input) = input {
-                        let effects = self.controller.picker_input(input);
+                        let effects = typing(&mut self.controller, input);
                         self.run(effects);
                     }
                 } else if let Some(action) = self.settings.bindings.action(sym) {
@@ -509,5 +712,41 @@ impl Daemon {
             _ => {}
         }
         Ok(())
+    }
+}
+
+fn recognise_crop(capture: &Capture, region: Region, scale: u32, langs: &[String], psm: u8) -> Result<Vec<ocr::Word>, String> {
+    let Some(image) = ocr::crop_scaled(&capture.data, capture.stride, (capture.width, capture.height), region, scale) else {
+        return Ok(Vec::new());
+    };
+    let png = image.encode_png().map_err(|e| e.to_string())?;
+    ocr::recognise(&png, langs, psm).map_err(|e| e.to_string())
+}
+
+fn read_region(capture: &Capture, region: Region, click: Option<(i32, i32)>, cfg: &OcrConfig) -> Result<String, String> {
+    let scale = cfg.scale.max(1);
+    let installed = ocr::available_languages().map_err(|e| e.to_string())?;
+    let langs = ocr::choose_languages(&cfg.languages, &installed).map_err(|e| e.to_string())?;
+    let full = (capture.width, capture.height);
+    match click {
+        Some((dx, dy)) => {
+            let at = (region.x + dx, region.y + dy);
+            let panel = ocr::panel_region(&capture.data, capture.stride, full, region, at);
+            let words = recognise_crop(capture, panel, scale, &langs, ocr::LINE_PSM)?;
+            let s = scale as i32;
+            Ok(ocr::pick_line(&words, (at.0 - panel.x.max(0)) * s, (at.1 - panel.y.max(0)) * s))
+        }
+        None => {
+            let text = ocr::block_text(&recognise_crop(capture, region, scale, &langs, ocr::BLOCK_PSM)?);
+            if !text.trim().is_empty() {
+                return Ok(text);
+            }
+            let centre = (region.x + region.w as i32 / 2, region.y + region.h as i32 / 2);
+            let panel = ocr::panel_region(&capture.data, capture.stride, full, region, centre);
+            if panel == region {
+                return Ok(text);
+            }
+            Ok(ocr::block_text(&recognise_crop(capture, panel, scale, &langs, ocr::BLOCK_PSM)?))
+        }
     }
 }

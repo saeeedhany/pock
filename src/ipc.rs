@@ -18,6 +18,10 @@ pub enum Request {
     },
     Reload,
     Quit,
+    Ocr {
+        #[serde(default)]
+        print: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -25,15 +29,21 @@ pub struct Response {
     pub ok: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
 }
 
 impl Response {
     pub fn ok() -> Response {
-        Response { ok: true, error: None }
+        Response { ok: true, error: None, text: None }
     }
 
     pub fn error(message: impl Into<String>) -> Response {
-        Response { ok: false, error: Some(message.into()) }
+        Response { ok: false, error: Some(message.into()), text: None }
+    }
+
+    pub fn text(text: impl Into<String>) -> Response {
+        Response { ok: true, error: None, text: Some(text.into()) }
     }
 }
 
@@ -80,14 +90,14 @@ pub fn log_path() -> PathBuf {
     state.join("pock").join("daemon.log")
 }
 
-pub fn send(path: &Path, req: &Request, timeout: Duration) -> Result<Response, IpcError> {
+pub fn send(path: &Path, req: &Request, timeout: Option<Duration>) -> Result<Response, IpcError> {
     let mut stream = match UnixStream::connect(path) {
         Ok(s) => s,
         Err(e) if matches!(e.kind(), ErrorKind::NotFound | ErrorKind::ConnectionRefused) => return Err(IpcError::NotRunning),
         Err(e) => return Err(IpcError::Io(e)),
     };
-    stream.set_read_timeout(Some(timeout))?;
-    stream.set_write_timeout(Some(timeout))?;
+    stream.set_read_timeout(timeout)?;
+    stream.set_write_timeout(Some(timeout.unwrap_or(Duration::from_secs(5))))?;
     let mut line = serde_json::to_string(req).map_err(|e| IpcError::Protocol(e.to_string()))?;
     line.push('\n');
     stream.write_all(line.as_bytes())?;
@@ -208,7 +218,27 @@ mod tests {
     }
 
     fn ok() -> Response {
-        Response { ok: true, error: None }
+        Response::ok()
+    }
+
+    #[test]
+    fn ocr_wire_format() {
+        assert_eq!(serde_json::to_string(&Request::Ocr { print: true }).unwrap(), r#"{"cmd":"ocr","print":true}"#);
+        assert_eq!(serde_json::from_str::<Request>(r#"{"cmd":"ocr"}"#).unwrap(), Request::Ocr { print: false });
+        assert_eq!(serde_json::to_string(&Response::ok()).unwrap(), r#"{"ok":true}"#);
+        assert_eq!(serde_json::to_string(&Response::text("hi")).unwrap(), r#"{"ok":true,"text":"hi"}"#);
+    }
+
+    #[test]
+    fn send_without_timeout_waits() {
+        let d = dir();
+        let p = d.path().join("s.sock");
+        let _h = Server::bind(&p).unwrap().spawn(|_| {
+            std::thread::sleep(Duration::from_millis(300));
+            Response::text("late")
+        });
+        assert_eq!(send(&p, &Request::Ocr { print: true }, None).unwrap().text.as_deref(), Some("late"));
+        assert!(send(&p, &Request::Ocr { print: true }, Some(Duration::from_millis(50))).is_err());
     }
 
     #[test]
@@ -222,15 +252,15 @@ mod tests {
     fn round_trip() {
         let d = dir();
         let p = d.path().join("s.sock");
-        let _h = Server::bind(&p).unwrap().spawn(|r| Response { ok: r == Request::Ping, error: None });
-        assert!(send(&p, &Request::Ping, Duration::from_secs(1)).unwrap().ok);
-        assert!(!send(&p, &Request::Reload, Duration::from_secs(1)).unwrap().ok);
+        let _h = Server::bind(&p).unwrap().spawn(|r| Response { ok: r == Request::Ping, error: None, text: None });
+        assert!(send(&p, &Request::Ping, Some(Duration::from_secs(1))).unwrap().ok);
+        assert!(!send(&p, &Request::Reload, Some(Duration::from_secs(1))).unwrap().ok);
     }
 
     #[test]
     fn not_running() {
         let d = dir();
-        assert!(matches!(send(&d.path().join("none.sock"), &Request::Ping, Duration::from_millis(200)), Err(IpcError::NotRunning)));
+        assert!(matches!(send(&d.path().join("none.sock"), &Request::Ping, Some(Duration::from_millis(200))), Err(IpcError::NotRunning)));
     }
 
     #[test]
@@ -240,7 +270,7 @@ mod tests {
         drop(std::os::unix::net::UnixListener::bind(&p).unwrap());
         assert!(p.exists());
         let _h = Server::bind(&p).unwrap().spawn(|_| ok());
-        assert!(send(&p, &Request::Ping, Duration::from_secs(1)).unwrap().ok);
+        assert!(send(&p, &Request::Ping, Some(Duration::from_secs(1))).unwrap().ok);
     }
 
     #[test]
@@ -261,7 +291,7 @@ mod tests {
         let mut line = String::new();
         BufReader::new(s).read_line(&mut line).unwrap();
         let reply: Response = serde_json::from_str(&line).unwrap();
-        assert_eq!(reply, Response { ok: false, error: Some("bad request".into()) });
+        assert_eq!(reply, Response::error("bad request"));
     }
 
     #[test]
@@ -309,10 +339,10 @@ mod tests {
             }
             Response::ok()
         });
-        let slow = { let p = p.clone(); std::thread::spawn(move || send(&p, &Request::Reload, Duration::from_secs(2))) };
+        let slow = { let p = p.clone(); std::thread::spawn(move || send(&p, &Request::Reload, Some(Duration::from_secs(2)))) };
         std::thread::sleep(Duration::from_millis(50));
         let start = std::time::Instant::now();
-        assert!(send(&p, &Request::Ping, Duration::from_secs(1)).unwrap().ok);
+        assert!(send(&p, &Request::Ping, Some(Duration::from_secs(1))).unwrap().ok);
         assert!(start.elapsed() < Duration::from_millis(300));
         assert!(slow.join().unwrap().unwrap().ok);
     }

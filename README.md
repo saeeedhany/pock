@@ -2,7 +2,7 @@
 
 A fast translator for X11 desktops like dwm, i3 and bspwm.
 
-Select text in any program, press your shortcut, and a popup next to the mouse shows the translation. pock is also a command line translator that works in pipes and scripts, with automatic fallback between engines and a searchable local history. The archive window and OCR come next.
+Select text in any program, press your shortcut, and a popup next to the mouse shows the translation. It can also read text you cannot select, such as labels, menus and text inside images. pock is also a command line translator that works in pipes and scripts, with automatic fallback between engines and a searchable local history. The archive window comes next.
 
 ## Install
 
@@ -67,7 +67,8 @@ Keys while the popup is open:
 6. `r` retry after an error
 7. `j` and `k`, arrows or the mouse wheel (while pinned) to scroll long text
 8. `space` pin the popup in place, or let it follow the mouse again
-9. `Escape` or a click anywhere outside to close (the click still reaches what you clicked)
+9. `e` edit the original text: type to fix it, Enter to translate it again, Escape to leave it as it was (Ctrl+U clears the line)
+10. `Escape` or a click anywhere outside to close (the click still reaches what you clicked)
 
 Every button in the popup can also be clicked.
 
@@ -101,6 +102,8 @@ retry = "r"
 close = "Escape"
 popup = "super+t"
 pin = "space"
+ocr = "super+shift+t"
+edit = "e"
 ```
 
 Set `keys.popup` to the same shortcut you bound to `pock popup`. While the popup is open pock holds the keyboard, so pressing that shortcut again reopens the popup with the new selection, and any other Super, Alt or Ctrl shortcut closes the popup so your window manager keys keep working.
@@ -115,6 +118,55 @@ accent = "#e5a50a"
 The roles are `background`, `foreground`, `dim`, `accent` and `border`. Colours come from `[colors]` first, then Xresources (`pock.background`, `pock.accent` and so on), then pywal (`~/.cache/wal/colors.json`), then the generic Xresources `*.background`, `*.foreground`, `*.color4` and `*.color8`, and finally built in defaults. Rounded corners need a compositor such as picom; without one the popup is square. Set `provider = "espeak"` to pronounce offline with espeak-ng.
 
 After changing the config, run `pock reload`. `pock quit` stops the daemon.
+
+## Text on screen
+
+`pock ocr` reads text that cannot be selected: labels, menus, buttons and text inside images. It needs Tesseract with the English and Arabic data:
+
+```sh
+sudo pacman -S tesseract tesseract-data-eng tesseract-data-ara
+```
+
+Bind a key to it next to your popup key. In dwm:
+
+```c
+{ MODKEY|ShiftMask, XK_t, spawn, SHCMD("pock ocr") },
+```
+
+With sxhkd:
+
+```
+super + shift + t
+    pock ocr
+```
+
+The screen freezes and dims, so menus and tooltips stay put. Then:
+
+1. Click a line of text to read that line.
+2. Drag a box to read everything inside it.
+3. Press Escape or right click to cancel.
+
+The popup opens where you clicked, shows "Reading text" and then the translation, with all the usual keys. If a word was misread, press `e` to fix it and Enter to translate again.
+
+Set `keys.ocr` to the same shortcut you bound to `pock ocr`, so pressing it while the popup is open starts a new read.
+
+`pock ocr --print` prints the text instead of translating it, so it works in pipes:
+
+```sh
+pock ocr --print | pock translate --json
+```
+
+It exits with status 1 when you cancel or nothing readable is found.
+
+Settings, shown with their defaults:
+
+```toml
+[ocr]
+languages = ["eng", "ara"]
+scale = 2
+```
+
+`languages` lists Tesseract languages to try; only the installed ones are used, and each line keeps the language that read it most confidently. `scale` (1 to 4) enlarges the image before reading, which helps with small interface fonts.
 
 ## Pronunciation
 
@@ -185,4 +237,4 @@ Languages can be given as codes (`ar`, `zh-CN`), locale names (`ar_EG.UTF-8`) or
 
 ## Privacy
 
-Text is sent only to the engine that translates it. History stays on your machine. Nothing else leaves your computer.
+Text is sent only to the engine that translates it. Reading text on screen happens on your machine with Tesseract; only the text it finds is translated. History stays on your machine. Nothing else leaves your computer.

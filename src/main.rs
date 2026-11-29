@@ -22,6 +22,7 @@ fn main() -> ExitCode {
         Command::History(args) => run_history(args, &mut out),
         Command::Daemon => run_daemon(),
         Command::Popup { text } => run_popup(text),
+        Command::Ocr { print } => run_ocr(print, &mut out),
         Command::Speak(args) => run_speak(args),
         Command::Reload => run_client(&Request::Reload),
         Command::Quit => run_client(&Request::Quit),
@@ -45,7 +46,7 @@ fn ipc_error(e: IpcError) -> AppError {
 }
 
 fn run_client(req: &Request) -> Result<(), AppError> {
-    let r = ipc::send(&ipc::socket_path(), req, Duration::from_secs(5)).map_err(ipc_error)?;
+    let r = ipc::send(&ipc::socket_path(), req, Some(Duration::from_secs(5))).map_err(ipc_error)?;
     reply(r)
 }
 
@@ -53,8 +54,22 @@ fn run_popup(text: Option<String>) -> Result<(), AppError> {
     let socket = ipc::socket_path();
     let exe = std::env::current_exe()?;
     ipc::ensure_daemon(&socket, &exe, Duration::from_secs(3)).map_err(ipc_error)?;
-    let r = ipc::send(&socket, &Request::Popup { text }, Duration::from_secs(5)).map_err(ipc_error)?;
+    let r = ipc::send(&socket, &Request::Popup { text }, Some(Duration::from_secs(5))).map_err(ipc_error)?;
     reply(r)
+}
+
+fn run_ocr(print: bool, out: &mut impl Write) -> Result<(), AppError> {
+    let socket = ipc::socket_path();
+    let exe = std::env::current_exe()?;
+    ipc::ensure_daemon(&socket, &exe, Duration::from_secs(3)).map_err(ipc_error)?;
+    let timeout = if print { None } else { Some(Duration::from_secs(5)) };
+    let r = ipc::send(&socket, &Request::Ocr { print }, timeout).map_err(ipc_error)?;
+    let text = r.text.clone();
+    reply(r)?;
+    if let Some(text) = text {
+        writeln!(out, "{text}")?;
+    }
+    Ok(())
 }
 
 fn run_daemon() -> Result<(), AppError> {

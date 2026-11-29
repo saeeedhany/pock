@@ -3,7 +3,7 @@ use std::process::{Command, Stdio};
 
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 
-use crate::x11::Monitor;
+use crate::x11::{Monitor, monitor_at};
 
 pub const LINE_PSM: u8 = 11;
 pub const BLOCK_PSM: u8 = 6;
@@ -151,6 +151,75 @@ pub fn line_band(click: (i16, i16), monitor: &Monitor) -> Region {
     let (x, w) = centred(click.0 as i32, BAND_MAX_WIDTH, monitor.x as i32, monitor.w as u32);
     let (y, h) = centred(click.1 as i32, LINE_HEIGHT * 3, monitor.y as i32, monitor.h as u32);
     Region { x, y, w, h }
+}
+
+pub fn line_target(click: (i16, i16), monitors: &[Monitor]) -> (Region, (i32, i32)) {
+    let band = line_band(click, &monitor_at(monitors, click));
+    (band, (click.0 as i32 - band.x, click.1 as i32 - band.y))
+}
+
+const PANEL_TOLERANCE: u8 = 24;
+const PANEL_WINDOW: (i32, i32) = (24, 12);
+const PANEL_MIN: (u32, u32) = (24, 12);
+
+fn close_colour(a: [u8; 3], b: [u8; 3]) -> bool {
+    a.iter().zip(b).all(|(x, y)| x.abs_diff(y) <= PANEL_TOLERANCE)
+}
+
+pub fn panel_region(bgrx: &[u8], stride: usize, full: (u32, u32), band: Region, click: (i32, i32)) -> Region {
+    let x0 = band.x.max(0);
+    let y0 = band.y.max(0);
+    let x1 = (band.x + band.w as i32).min(full.0 as i32);
+    let y1 = (band.y + band.h as i32).min(full.1 as i32);
+    if x1 <= x0 || y1 <= y0 {
+        return band;
+    }
+    let colour = |x: i32, y: i32| -> [u8; 3] {
+        let i = y as usize * stride + x as usize * 4;
+        bgrx.get(i..i + 3).map_or([0; 3], |c| [c[0], c[1], c[2]])
+    };
+    let (cx, cy) = (click.0.clamp(x0, x1 - 1), click.1.clamp(y0, y1 - 1));
+    let near = |f: &mut dyn FnMut(i32, i32)| {
+        for y in (cy - PANEL_WINDOW.1).max(y0)..=(cy + PANEL_WINDOW.1).min(y1 - 1) {
+            for x in (cx - PANEL_WINDOW.0).max(x0)..=(cx + PANEL_WINDOW.0).min(x1 - 1) {
+                f(x, y);
+            }
+        }
+    };
+    let mut counts: std::collections::HashMap<[u8; 3], u32> = std::collections::HashMap::new();
+    near(&mut |x, y| *counts.entry(colour(x, y)).or_default() += 1);
+    let Some(bg) = counts.into_iter().max_by_key(|(c, n)| (*n, *c)).map(|(c, _)| c) else { return band };
+    let mut seed = None;
+    near(&mut |x, y| {
+        let d = (x - cx).abs() + (y - cy).abs();
+        if close_colour(colour(x, y), bg) && seed.is_none_or(|(_, _, best)| d < best) {
+            seed = Some((x, y, d));
+        }
+    });
+    let Some((sx, sy, _)) = seed else { return band };
+    let (w, h) = ((x1 - x0) as usize, (y1 - y0) as usize);
+    let mut seen = vec![false; w * h];
+    let mut queue = std::collections::VecDeque::from([(sx, sy)]);
+    seen[(sy - y0) as usize * w + (sx - x0) as usize] = true;
+    let (mut lx, mut ly, mut hx, mut hy) = (sx, sy, sx, sy);
+    while let Some((x, y)) = queue.pop_front() {
+        (lx, ly, hx, hy) = (lx.min(x), ly.min(y), hx.max(x), hy.max(y));
+        for (nx, ny) in [(x - 1, y), (x + 1, y), (x, y - 1), (x, y + 1)] {
+            if nx < x0 || ny < y0 || nx >= x1 || ny >= y1 {
+                continue;
+            }
+            let k = (ny - y0) as usize * w + (nx - x0) as usize;
+            if !seen[k] && close_colour(colour(nx, ny), bg) {
+                seen[k] = true;
+                queue.push_back((nx, ny));
+            }
+        }
+    }
+    let panel = Region { x: lx, y: ly, w: (hx - lx + 1) as u32, h: (hy - ly + 1) as u32 };
+    if panel.w < PANEL_MIN.0 || panel.h < PANEL_MIN.1 || (panel.w as usize, panel.h as usize) == (w, h) {
+        return band;
+    }
+    panel
 }
 
 pub fn crop_scaled(bgrx: &[u8], stride: usize, full: (u32, u32), region: Region, scale: u32) -> Option<Pixmap> {
@@ -381,6 +450,71 @@ mod tests {
         assert_eq!(line_band((10, 5), &m), Region { x: 0, y: 0, w: 1600, h: 144 });
         let right = Monitor { x: 1920, y: 0, w: 1280, h: 1024 };
         assert_eq!(line_band((2500, 1020), &right), Region { x: 1920, y: 880, w: 1280, h: 144 });
+    }
+
+    #[test]
+    fn line_target_uses_monitor_under_click() {
+        let monitors = [Monitor { x: 0, y: 0, w: 1920, h: 1080 }, Monitor { x: 1920, y: 0, w: 2560, h: 1440 }];
+        assert_eq!(line_target((2500, 700), &monitors), (Region { x: 1920, y: 628, w: 1600, h: 144 }, (580, 72)));
+        assert_eq!(line_target((4470, 1430), &monitors), (Region { x: 2880, y: 1296, w: 1600, h: 144 }, (1590, 134)));
+        assert_eq!(line_target((100, 100), &monitors).0.x, 0);
+    }
+
+    fn canvas(w: u32, h: u32, bg: [u8; 3]) -> Vec<u8> {
+        (0..w * h).flat_map(|_| [bg[0], bg[1], bg[2], 0]).collect()
+    }
+
+    fn fill(data: &mut [u8], w: u32, r: Region, c: [u8; 3]) {
+        for y in r.y..r.y + r.h as i32 {
+            for x in r.x..r.x + r.w as i32 {
+                let i = (y as usize * w as usize + x as usize) * 4;
+                data[i..i + 3].copy_from_slice(&c);
+            }
+        }
+    }
+
+    fn strokes(data: &mut [u8], w: u32, x0: i32, y0: i32, c: [u8; 3]) {
+        for k in 0..6 {
+            fill(data, w, Region { x: x0 + k * 12, y: y0, w: 3, h: 14 }, c);
+        }
+    }
+
+    #[test]
+    fn panel_is_the_box_around_the_click() {
+        let (w, h) = (400, 144);
+        let mut d = canvas(w, h, [0, 0, 0]);
+        fill(&mut d, w, Region { x: 100, y: 40, w: 120, h: 50 }, [255, 255, 255]);
+        strokes(&mut d, w, 120, 58, [0, 0, 0]);
+        let band = Region { x: 0, y: 0, w, h };
+        assert_eq!(panel_region(&d, w as usize * 4, (w, h), band, (150, 62)), Region { x: 100, y: 40, w: 120, h: 50 });
+        assert_eq!(panel_region(&d, w as usize * 4, (w, h), band, (121, 60)), Region { x: 100, y: 40, w: 120, h: 50 });
+    }
+
+    #[test]
+    fn plain_background_keeps_the_band() {
+        let (w, h) = (400, 144);
+        let mut d = canvas(w, h, [0x17, 0x17, 0x16]);
+        strokes(&mut d, w, 120, 58, [0xd8, 0xd8, 0xd8]);
+        let band = Region { x: 0, y: 0, w, h };
+        assert_eq!(panel_region(&d, w as usize * 4, (w, h), band, (150, 62)), band);
+    }
+
+    #[test]
+    fn panel_stays_inside_the_band() {
+        let (w, h) = (400, 300);
+        let mut d = canvas(w, h, [0, 0, 0]);
+        fill(&mut d, w, Region { x: 50, y: 20, w: 300, h: 260 }, [240, 240, 240]);
+        let band = Region { x: 0, y: 100, w: 400, h: 144 };
+        assert_eq!(panel_region(&d, w as usize * 4, (w, h), band, (200, 170)), Region { x: 50, y: 100, w: 300, h: 144 });
+    }
+
+    #[test]
+    fn tiny_panel_falls_back_to_the_band() {
+        let (w, h) = (400, 144);
+        let mut d = canvas(w, h, [0, 0, 0]);
+        fill(&mut d, w, Region { x: 148, y: 60, w: 6, h: 6 }, [255, 255, 255]);
+        let band = Region { x: 0, y: 0, w, h };
+        assert_eq!(panel_region(&d, w as usize * 4, (w, h), band, (150, 62)), band);
     }
 
     #[test]

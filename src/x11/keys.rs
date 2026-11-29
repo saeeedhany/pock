@@ -63,7 +63,14 @@ fn lower(sym: u32) -> u32 {
     if (0x41..=0x5a).contains(&sym) { sym + 0x20 } else { sym }
 }
 
+fn is_modifier(keysym: u32) -> bool {
+    matches!(keysym, 0xffe1..=0xffee | 0xfe01..=0xfe13 | 0xff7e)
+}
+
 pub fn classify(keysym: u32, mods: u16, popup: Option<(u32, u16)>, ocr: Option<(u32, u16)>) -> KeyIntent {
+    if is_modifier(keysym) {
+        return KeyIntent::Plain;
+    }
     let relevant = mods & CHORD_MODS;
     let hit = |chord: Option<(u32, u16)>| chord.is_some_and(|(key, mask)| lower(keysym) == key && relevant == mask);
     if hit(popup) {
@@ -309,6 +316,16 @@ mod tests {
         assert_eq!(classify(0x54, MOD_SUPER | MOD_SHIFT, popup, ocr), KeyIntent::Ocr);
         assert_eq!(classify(0x74, MOD_SUPER, popup, ocr), KeyIntent::Popup);
         assert_eq!(classify(0x74, MOD_SUPER | MOD_SHIFT, popup, None), KeyIntent::Foreign);
+    }
+
+    #[test]
+    fn modifier_keys_alone_are_plain() {
+        let popup = Some((0x74, MOD_SUPER));
+        let ocr = Some((0x74, MOD_SUPER | MOD_SHIFT));
+        for sym in [0xffe1, 0xffe2, 0xffe3, 0xffe9, 0xffeb, 0xffec, 0xfe03, 0xff7e] {
+            assert_eq!(classify(sym, MOD_SUPER, popup, ocr), KeyIntent::Plain, "{sym:#x}");
+            assert_eq!(classify(sym, MOD_CONTROL | MOD_ALT, popup, ocr), KeyIntent::Plain, "{sym:#x}");
+        }
     }
 
     #[test]

@@ -18,6 +18,11 @@ pub enum Command {
         #[arg(long, help = "Translate this text instead of the selection")]
         text: Option<String>,
     },
+    #[command(about = "Freeze the screen, then click a line or drag a box to read and translate it")]
+    Ocr {
+        #[arg(long, help = "Print the text instead of translating it")]
+        print: bool,
+    },
     #[command(about = "Pronounce text")]
     Speak(SpeakArgs),
     #[command(about = "Reload the daemon's configuration")]

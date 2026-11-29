@@ -308,8 +308,15 @@ fn wait_until(timeout_ms: u64, mut f: impl FnMut() -> bool) -> bool {
 
 impl Daemon {
     fn start() -> Daemon {
+        Daemon::start_with(|_| {})
+    }
+
+    fn start_with(adjust: impl FnOnce(&mut std::process::Command)) -> Daemon {
         let dir = prepare();
-        let child = env_cmd(dir.path(), &bin()).arg("daemon").spawn().unwrap();
+        let mut cmd = env_cmd(dir.path(), &bin());
+        cmd.arg("daemon");
+        adjust(&mut cmd);
+        let child = cmd.spawn().unwrap();
         let d = Daemon { dir, child: Some(child) };
         assert!(wait_until(5000, || d.run(&["reload"]).status.success()), "daemon did not start");
         d
@@ -803,4 +810,233 @@ fn large_image_uploads_in_bands() {
     conn.free_pixmap(pm).unwrap();
     conn.free_gc(gc).unwrap();
     conn.sync().unwrap();
+}
+
+struct TextWindow {
+    conn: RustConnection,
+    id: Window,
+    centre: (i16, i16),
+    far: (i16, i16),
+}
+
+impl Drop for TextWindow {
+    fn drop(&mut self) {
+        let _ = self.conn.destroy_window(self.id);
+        let _ = self.conn.sync();
+    }
+}
+
+fn show_text(text: &str) -> TextWindow {
+    use cosmic_text::{Attrs, Buffer, Color as TextColor, FontSystem, Metrics, Shaping, SwashCache};
+    let px = 28.0f32;
+    let mut fonts = FontSystem::new();
+    let mut cache = SwashCache::new();
+    let mut buffer = Buffer::new(&mut fonts, Metrics::new(px, px * 1.4));
+    buffer.set_size(None, None);
+    buffer.set_text(text, &Attrs::new(), Shaping::Advanced, None);
+    buffer.shape_until_scroll(&mut fonts, false);
+    let tw = buffer.layout_runs().map(|r| r.line_w).fold(0.0, f32::max).ceil() as i32;
+    let (w, h) = (tw + 40, (px * 1.4) as i32 + 40);
+    let mut data = vec![255u8; (w * h * 4) as usize];
+    buffer.draw(&mut fonts, &mut cache, TextColor::rgb(0, 0, 0), |x, y, gw, gh, c| {
+        for dy in 0..gh as i32 {
+            for dx in 0..gw as i32 {
+                let (px, py) = (x + dx + 20, y + dy + 20);
+                if px < 0 || py < 0 || px >= w || py >= h {
+                    continue;
+                }
+                let i = (py * w + px) as usize * 4;
+                let a = c.a() as u32;
+                for k in 0..3 {
+                    data[i + k] = ((data[i + k] as u32 * (255 - a)) / 255) as u8;
+                }
+            }
+        }
+    });
+    let (conn, screen) = connect();
+    let s = conn.setup().roots[screen].clone();
+    let pm = conn.generate_id().unwrap();
+    conn.create_pixmap(s.root_depth, pm, s.root, w as u16, h as u16).unwrap();
+    let gc = conn.generate_id().unwrap();
+    conn.create_gc(gc, pm, &CreateGCAux::new()).unwrap();
+    x11::put_image_bands(&conn, pm, gc, s.root_depth, w as u16, h as u16, &data).unwrap();
+    let id = conn.generate_id().unwrap();
+    let aux = CreateWindowAux::new().override_redirect(1).background_pixmap(pm);
+    conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT, id, s.root, 100, 100, w as u16, h as u16, 0, WindowClass::INPUT_OUTPUT, x11rb::COPY_FROM_PARENT, &aux).unwrap();
+    conn.map_window(id).unwrap();
+    conn.free_pixmap(pm).unwrap();
+    conn.free_gc(gc).unwrap();
+    conn.sync().unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    let centre = (100 + 20 + tw as i16 / 2, 100 + 20 + (px * 0.7) as i16);
+    TextWindow { conn, id, centre, far: (100 + w as i16 + 10, 100 + h as i16 + 10) }
+}
+
+fn overlay_count() -> usize {
+    let (conn, screen) = connect();
+    let s = conn.setup().roots[screen].clone();
+    viewable_override_windows(&conn, s.root, s.width_in_pixels, s.height_in_pixels)
+}
+
+fn spawn_ocr(d: &Daemon, print: bool) -> std::process::Child {
+    let mut cmd = env_cmd(d.dir.path(), &bin());
+    cmd.arg("ocr");
+    if print {
+        cmd.arg("--print");
+    }
+    let child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    assert!(wait_until(3000, || overlay_count() == 1), "overlay did not appear");
+    child
+}
+
+fn finish(child: std::process::Child) -> (bool, String, String) {
+    let out = child.wait_with_output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+fn click_at(p: (i16, i16)) {
+    xdotool(&["mousemove", &p.0.to_string(), &p.1.to_string()]);
+    xdotool(&["click", "1"]);
+}
+
+#[test]
+#[ignore]
+fn ocr_print_reads_clicked_line() {
+    let text = show_text("Good morning");
+    let d = Daemon::start();
+    let child = spawn_ocr(&d, true);
+    click_at(text.centre);
+    let (ok, out, err) = finish(child);
+    assert!(ok, "{err}");
+    assert_eq!(out, "Good morning\n");
+    assert!(wait_until(500, || overlay_count() == 0));
+}
+
+#[test]
+#[ignore]
+fn ocr_box_reads_dragged_region() {
+    let text = show_text("Good morning");
+    let d = Daemon::start();
+    let child = spawn_ocr(&d, true);
+    xdotool(&["mousemove", "90", "90"]);
+    xdotool(&["mousedown", "1"]);
+    xdotool(&["mousemove", "200", "120"]);
+    xdotool(&["mousemove", &text.far.0.to_string(), &text.far.1.to_string()]);
+    xdotool(&["mouseup", "1"]);
+    let (ok, out, err) = finish(child);
+    assert!(ok, "{err}");
+    assert!(out.contains("Good morning"), "{out}");
+}
+
+#[test]
+#[ignore]
+fn ocr_escape_cancels() {
+    let d = Daemon::start();
+    let child = spawn_ocr(&d, true);
+    xdotool(&["key", "Escape"]);
+    let (ok, out, err) = finish(child);
+    assert!(!ok);
+    assert_eq!(out, "");
+    assert_eq!(err.trim(), "pock: cancelled");
+    assert!(wait_until(500, || overlay_count() == 0));
+    let (conn, screen) = connect();
+    assert_eq!(can_grab(&conn, conn.setup().roots[screen].root), (true, true));
+}
+
+#[test]
+#[ignore]
+fn ocr_right_click_cancels() {
+    let d = Daemon::start();
+    let child = spawn_ocr(&d, true);
+    xdotool(&["click", "3"]);
+    let (ok, _, err) = finish(child);
+    assert!(!ok);
+    assert_eq!(err.trim(), "pock: cancelled");
+    assert!(wait_until(500, || overlay_count() == 0));
+}
+
+#[test]
+#[ignore]
+fn ocr_blank_area_says_no_text() {
+    let d = Daemon::start();
+    let child = spawn_ocr(&d, true);
+    click_at((1000, 900));
+    let (ok, _, err) = finish(child);
+    assert!(!ok);
+    assert!(err.contains("No text found here"), "{err}");
+}
+
+#[test]
+#[ignore]
+fn ocr_popup_translates_and_records_ocr_origin() {
+    let text = show_text("Good morning");
+    let d = Daemon::start();
+    let child = spawn_ocr(&d, false);
+    let (ok, _, err) = finish(child);
+    assert!(ok, "{err}");
+    click_at(text.centre);
+    assert!(wait_until(500, || overlay_count() == 0));
+    assert!(wait_until(3000, || viewable_pock_windows() == 1));
+    let json = || String::from_utf8(d.run(&["history", "--json"]).stdout).unwrap();
+    assert!(wait_until(8000, || json().contains("Good morning")), "{}", json());
+    let h = json();
+    assert!(h.contains("\"origin\":\"ocr\"") && has_arabic(&h), "{h}");
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+}
+
+#[test]
+#[ignore]
+fn ocr_chord_in_popup_starts_ocr() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "good morning"]).status.success());
+    assert_eq!(viewable_pock_windows(), 1);
+    xdotool(&["key", "super+shift+t"]);
+    assert!(wait_until(3000, || overlay_count() == 1), "overlay did not appear");
+    assert_eq!(viewable_pock_windows(), 0);
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || overlay_count() == 0));
+}
+
+#[test]
+#[ignore]
+fn ocr_twice_keeps_one_overlay() {
+    let d = Daemon::start();
+    let child = spawn_ocr(&d, false);
+    assert!(finish(child).0);
+    assert!(d.run(&["ocr"]).status.success());
+    assert_eq!(overlay_count(), 1);
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || overlay_count() == 0));
+}
+
+#[test]
+#[ignore]
+fn ocr_without_tesseract_explains() {
+    let text = show_text("Good morning");
+    let d = Daemon::start_with(|c| {
+        c.env("PATH", "/nonexistent");
+    });
+    let child = spawn_ocr(&d, true);
+    click_at(text.centre);
+    let (ok, _, err) = finish(child);
+    assert!(!ok);
+    assert_eq!(err.trim(), "pock: OCR needs tesseract: sudo pacman -S tesseract tesseract-data-eng tesseract-data-ara");
+    assert!(wait_until(500, || overlay_count() == 0));
+}
+
+#[test]
+#[ignore]
+fn edit_key_retranslates() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "helo"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("helo")));
+    xdotool(&["key", "e", "BackSpace", "BackSpace", "BackSpace", "BackSpace"]);
+    xdotool(&["type", "hello"]);
+    xdotool(&["key", "Return"]);
+    assert!(wait_until(8000, || d.history().contains("hello")), "{}", d.history());
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
 }
