@@ -24,7 +24,7 @@ pub enum Action {
 pub enum Phase {
     Empty,
     Loading,
-    Ready(Translation),
+    Ready(Box<Translation>),
     Failed(String),
 }
 
@@ -129,7 +129,7 @@ impl Controller {
         if let Some(last) = self.last.clone()
             && last.source_text.trim() == text
         {
-            self.new_popup(text, None, None, Phase::Ready(last));
+            self.new_popup(text, None, None, Phase::Ready(Box::new(last)));
             return vec![Effect::Redraw];
         }
         self.start(text, None, None)
@@ -142,7 +142,7 @@ impl Controller {
         p.notice = None;
         match result {
             Ok(t) => {
-                p.phase = Phase::Ready(t.clone());
+                p.phase = Phase::Ready(Box::new(t.clone()));
                 self.last = Some(t.clone());
                 vec![Effect::Record(t), Effect::Redraw]
             }
@@ -186,7 +186,7 @@ impl Controller {
                 vec![Effect::Copy(p.source_text.clone()), Effect::Redraw]
             }
             Action::Swap => match p.phase.clone() {
-                Phase::Ready(t) => self.start(t.text, Some(t.target_lang), Some(t.source_lang)),
+                Phase::Ready(t) => self.start(t.text.clone(), Some(t.target_lang.clone()), Some(t.source_lang.clone())),
                 _ => Vec::new(),
             },
             Action::Speak => match &p.phase {
@@ -321,7 +321,7 @@ mod tests {
         c.open(Some("hello".into()));
         let t = ready("hello", "en", "ar");
         assert_eq!(c.translated(1, Ok(t.clone())), vec![Effect::Record(t.clone()), Effect::Redraw]);
-        assert_eq!(c.popup().unwrap().phase, Phase::Ready(t));
+        assert_eq!(c.popup().unwrap().phase, Phase::Ready(Box::new(t)));
     }
 
     #[test]
