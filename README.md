@@ -4,8 +4,6 @@ A fast translator for X11 desktops like dwm, i3 and bspwm.
 
 Select text in any program, press your shortcut, and a popup next to the mouse shows the translation. It can also read text you cannot select, such as labels, menus and text inside images. pock is also a command line translator that works in pipes and scripts, with automatic fallback between engines and a searchable local history. The archive window comes next.
 
-See it in action at [pock.saeed.cool](https://pock.saeed.cool).
-
 ## Install
 
 ```sh
