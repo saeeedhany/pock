@@ -77,6 +77,12 @@ if index.is_file():
         for need in ("width", "height", "poster"):
             if need not in a:
                 errors.append(f"{name}: video has no {need}")
+        webm = next((s.get("src") for s in video["sources"] if s.get("type") == "video/webm"), None)
+        if webm and (site / webm).is_file() and "width" in a and "height" in a:
+            r = subprocess.run(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries", "stream=width,height", "-of", "csv=p=0", str(site / webm)], capture_output=True, text=True)
+            fw, fh = (int(n) for n in r.stdout.strip().split(","))
+            if abs(int(a["width"]) * fh - int(a["height"]) * fw) > fw:
+                errors.append(f"{name}: markup is {a['width']}x{a['height']} but the clip is {fw}x{fh}")
         types = [s.get("type", "") for s in video["sources"]]
         if types[:2] != ["video/webm", "video/mp4"]:
             errors.append(f"{name}: sources must be webm then mp4, got {types}")

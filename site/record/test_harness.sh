@@ -52,5 +52,10 @@ kill "$st_decoy" "$dwm_decoy" 2>/dev/null
 wait "$st_decoy" "$dwm_decoy" 2>/dev/null
 rm -rf "$decoys" "$REC/scenes/recolour.sh"
 
+printf 'demo_env fc-match -f "%%{family}" "0xProto Nerd Font" >"$REC_DIR/fonts.out"\n' > "$REC/scenes/fonts.sh"
+bash "$REC/record.sh" fonts >/dev/null 2>&1 || fail "record.sh fonts exited non zero"
+grep -q "0xProto" "$REC/fonts.out" 2>/dev/null || fail "demo terminal font falls back to $(cat "$REC/fonts.out" 2>/dev/null)"
+rm -f "$REC/scenes/fonts.sh" "$REC/fonts.out"
+
 rm -f "$REC/scenes/broken.sh" "$SITE"/media/smoke.* "$SITE"/media/broken.*
 [[ $fails -eq 0 ]] && echo "harness: ok" || { echo "harness: $fails failed"; exit 1; }

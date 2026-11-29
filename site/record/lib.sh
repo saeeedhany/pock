@@ -24,7 +24,7 @@ spawn() {
 }
 
 demo_env() {
-  env TZ=UTC HOME="$DEMO_HOME" XDG_CONFIG_HOME="$DEMO_HOME/.config" XDG_DATA_HOME="$DEMO_HOME/.local/share" \
+  env TZ=UTC LS_COLORS="di=1;34" HOME="$DEMO_HOME" XDG_CONFIG_HOME="$DEMO_HOME/.config" XDG_DATA_HOME="$DEMO_HOME/.local/share" \
     XDG_STATE_HOME="$DEMO_HOME/.local/state" XDG_CACHE_HOME="$DEMO_HOME/.cache" XDG_RUNTIME_DIR="$DEMO" \
     PATH="$(dirname "$POCK_BIN"):$PATH" DISPLAY=:77 "$@"
 }
@@ -91,7 +91,7 @@ width = 500
 pywal = false
 CONF
   cat >"$DEMO_HOME/.bashrc" <<'RC'
-PS1='\[\e[38;2;143;140;134m\]~\[\e[0m\] \[\e[38;2;194;164;106m\]❯\[\e[0m\] '
+PS1='\[\e[90m\]~\[\e[0m\] \[\e[33m\]❯\[\e[0m\] '
 RC
 }
 
@@ -105,10 +105,20 @@ wait_for() {
   return 1
 }
 
+share_fonts() {
+  local data=${XDG_DATA_HOME:-$HOME/.local/share} conf=${XDG_CONFIG_HOME:-$HOME/.config}
+  mkdir -p "$DEMO_HOME/.local/share" "$DEMO_HOME/.config"
+  [[ -d "$data/fonts" ]] && ln -s "$data/fonts" "$DEMO_HOME/.local/share/fonts"
+  [[ -d "$HOME/.fonts" ]] && ln -s "$HOME/.fonts" "$DEMO_HOME/.fonts"
+  [[ -d "$conf/fontconfig" ]] && ln -s "$conf/fontconfig" "$DEMO_HOME/.config/fontconfig"
+  true
+}
+
 desktop_up() {
   [[ -e /tmp/.X11-unix/X77 ]] && { echo "display :77 is already in use" >&2; return 1; }
   [[ -x "$POCK_BIN" ]] || { echo "build pock first: cargo build --release" >&2; return 1; }
   mkdir -p "$DEMO_HOME" "$MEDIA_DIR"
+  share_fonts
   write_config
   spawn Xvfb :77 -screen 0 "${W}x${H}x24" -nolisten tcp -noreset
   wait_for 100 xdpyinfo

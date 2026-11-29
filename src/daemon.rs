@@ -297,7 +297,10 @@ impl Daemon {
                 Ok(s) => {
                     self.settings.speaker.stop();
                     self.settings = s;
-                    Response::ok()
+                    match self.redraw() {
+                        Ok(()) => Response::ok(),
+                        Err(e) => Response::error(e.to_string()),
+                    }
                 }
                 Err(e) => Response::error(e.to_string()),
             },

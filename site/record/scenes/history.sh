@@ -2,7 +2,8 @@ prefill good morning
 prefill run
 prefill see you tomorrow
 prefill "كيف حالك اليوم؟"
-term 0 24 1920 1056 18
+term 0 24 1920 1056 16
+xdotool mousemove 1900 1060
 clip_start history
 pause 600
 typed "pock history"

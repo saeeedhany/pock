@@ -621,6 +621,42 @@ fn pock_size() -> Option<(u16, u16)> {
     })
 }
 
+fn load_resources(text: &str) {
+    let mut xrdb = std::process::Command::new("xrdb").arg("-load").stdin(std::process::Stdio::piped()).spawn().unwrap();
+    {
+        use std::io::Write;
+        xrdb.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    }
+    assert!(xrdb.wait().unwrap().success());
+}
+
+fn popup_margin_pixel() -> Option<[u8; 3]> {
+    let (x, y) = pock_geometry()?;
+    let (_, h) = pock_size()?;
+    let (conn, screen) = connect();
+    let root = conn.setup().roots[screen].root;
+    let c = x11::overlay::capture_root(&conn, root).ok()?;
+    Some(pixel(&c, x as u32 + 4, y as u32 + h as u32 / 2))
+}
+
+#[test]
+#[ignore]
+fn reload_recolours_an_open_popup() {
+    let d = Daemon::start();
+    load_resources("pock.background: #102030\n");
+    assert!(d.run(&["reload"]).status.success());
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    assert!(wait_until(2000, || popup_margin_pixel() == Some([0x30, 0x20, 0x10])), "{:?}", popup_margin_pixel());
+    load_resources("pock.background: #e0d0c0\n");
+    assert!(d.run(&["reload"]).status.success());
+    let recoloured = wait_until(1000, || popup_margin_pixel() == Some([0xc0, 0xd0, 0xe0]));
+    let seen = popup_margin_pixel();
+    load_resources("");
+    xdotool(&["key", "Escape"]);
+    assert!(recoloured, "popup still shows {seen:?} after reload");
+}
+
 #[test]
 #[ignore]
 fn pressing_a_button_while_pinned_does_not_drag() {

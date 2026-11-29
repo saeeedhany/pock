@@ -1,4 +1,5 @@
-term 0 24 1920 1056 18
+term 0 24 1920 1056 16
+xdotool mousemove 1900 1060
 clip_start cli
 pause 600
 typed "pock translate good morning"
@@ -7,7 +8,7 @@ pause 1500
 typed 'echo "see you tomorrow" | pock translate'
 tap Return
 pause 1600
-typed "pock translate --json run | jq -r '.dictionary[0].entries[].word' | head -5"
+typed "pock translate --json run | jq -r '.dictionary[0].entries[:5][].word'"
 tap Return
 pause 3000
 typed clear
