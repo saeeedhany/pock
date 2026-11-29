@@ -81,13 +81,6 @@ padding = 14
 [theme]
 pywal = true
 
-[colors]
-background = "#1e1f22"
-foreground = "#e6e6e6"
-dim = "#9a9a9a"
-accent = "#7aa2f7"
-border = "#3a3c40"
-
 [speech]
 provider = "google"
 
@@ -101,9 +94,19 @@ target = "t"
 alternatives = "a"
 retry = "r"
 close = "Escape"
+popup = "super+t"
 ```
 
-Colours come from `[colors]` first, then Xresources (`pock.background`, `pock.accent` and so on), then pywal (`~/.cache/wal/colors.json`), then the generic Xresources `*.background`, `*.foreground`, `*.color4` and `*.color8`. Rounded corners need a compositor such as picom; without one the popup is square. Set `provider = "espeak"` to pronounce offline with espeak-ng.
+Set `keys.popup` to the same shortcut you bound to `pock popup`. While the popup is open pock holds the keyboard, so pressing that shortcut again reopens the popup with the new selection, and any other Super, Alt or Ctrl shortcut closes the popup so your window manager keys keep working.
+
+To override colours, add only the ones you want under `[colors]`, for example:
+
+```toml
+[colors]
+accent = "#e5a50a"
+```
+
+The roles are `background`, `foreground`, `dim`, `accent` and `border`. Colours come from `[colors]` first, then Xresources (`pock.background`, `pock.accent` and so on), then pywal (`~/.cache/wal/colors.json`), then the generic Xresources `*.background`, `*.foreground`, `*.color4` and `*.color8`, and finally built in defaults. Rounded corners need a compositor such as picom; without one the popup is square. Set `provider = "espeak"` to pronounce offline with espeak-ng.
 
 After changing the config, run `pock reload`. `pock quit` stops the daemon.
 

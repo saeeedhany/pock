@@ -129,8 +129,8 @@ impl Controller {
         if let Some(last) = self.last.clone()
             && last.source_text.trim() == text
         {
-            self.new_popup(text, None, None, Phase::Ready(Box::new(last)));
-            return vec![Effect::Redraw];
+            self.new_popup(text, None, None, Phase::Ready(Box::new(last.clone())));
+            return vec![Effect::Record(last), Effect::Redraw];
         }
         self.start(text, None, None)
     }
@@ -254,6 +254,20 @@ impl Controller {
             }
         }
         vec![Effect::Redraw]
+    }
+
+    pub fn current_id(&self) -> Option<u64> {
+        self.popup.as_ref().map(|p| p.id)
+    }
+
+    pub fn notice(&mut self, id: u64, message: &str) -> Vec<Effect> {
+        match self.popup.as_mut() {
+            Some(p) if p.id == id => {
+                p.notice = Some(message.to_string());
+                vec![Effect::Redraw]
+            }
+            _ => Vec::new(),
+        }
     }
 
     pub fn dismiss(&mut self) -> Vec<Effect> {
@@ -499,6 +513,22 @@ mod tests {
         assert_eq!(c.dismiss(), vec![Effect::Close]);
         assert!(c.popup().is_none());
         assert!(c.dismiss().is_empty());
+    }
+
+
+    #[test]
+    fn notice_shows_on_current_popup() {
+        let mut c = ready_controller();
+        assert_eq!(c.notice(1, "espeak-ng is not installed"), vec![Effect::Redraw]);
+        assert_eq!(c.popup().unwrap().notice.as_deref(), Some("espeak-ng is not installed"));
+        assert!(c.notice(99, "stale").is_empty());
+    }
+
+    #[test]
+    fn reopening_same_text_records_again() {
+        let mut c = ready_controller();
+        let e = c.open(Some("hello".into()));
+        assert!(e.iter().any(|x| matches!(x, Effect::Record(t) if t.source_text == "hello")));
     }
 
 }

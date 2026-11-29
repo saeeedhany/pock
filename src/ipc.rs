@@ -118,7 +118,7 @@ impl Drop for ServerGuard {
 impl Server {
     pub fn bind(path: &Path) -> Result<Server, IpcError> {
         if path.exists() {
-            if send(path, &Request::Ping, Duration::from_millis(300)).is_ok_and(|r| r.ok) {
+            if UnixStream::connect(path).is_ok() {
                 return Err(IpcError::AlreadyRunning);
             }
             std::fs::remove_file(path)?;
@@ -131,12 +131,16 @@ impl Server {
         Ok(Server { listener, path: path.to_path_buf() })
     }
 
-    pub fn spawn(self, handler: impl Fn(Request) -> Response + Send + 'static) -> ServerGuard {
+    pub fn spawn(self, handler: impl Fn(Request) -> Response + Send + Sync + 'static) -> ServerGuard {
         let path = self.path.clone();
+        let handler = std::sync::Arc::new(handler);
         let thread = std::thread::spawn(move || {
             for stream in self.listener.incoming() {
                 let Ok(stream) = stream else { continue };
-                let _ = serve_one(stream, &handler);
+                let handler = handler.clone();
+                std::thread::spawn(move || {
+                    let _ = serve_one(stream, handler.as_ref());
+                });
             }
         });
         ServerGuard { path, thread }
@@ -166,10 +170,8 @@ fn serve_one(stream: UnixStream, handler: &impl Fn(Request) -> Response) -> std:
 }
 
 pub fn ensure_daemon(path: &Path, exe: &Path, timeout: Duration) -> Result<(), IpcError> {
-    match send(path, &Request::Ping, Duration::from_millis(500)) {
-        Ok(r) if r.ok => return Ok(()),
-        Ok(_) | Err(IpcError::NotRunning) | Err(IpcError::Protocol(_)) => {}
-        Err(e) => return Err(e),
+    if UnixStream::connect(path).is_ok() {
+        return Ok(());
     }
     let log = log_path();
     if let Some(dir) = log.parent() {
@@ -186,7 +188,7 @@ pub fn ensure_daemon(path: &Path, exe: &Path, timeout: Duration) -> Result<(), I
         .spawn()?;
     let started = Instant::now();
     while started.elapsed() < timeout {
-        if send(path, &Request::Ping, Duration::from_millis(300)).is_ok_and(|r| r.ok) {
+        if UnixStream::connect(path).is_ok() {
             return Ok(());
         }
         std::thread::sleep(Duration::from_millis(20));
@@ -285,6 +287,34 @@ mod tests {
         assert_eq!(socket_path_in(Some(PathBuf::from("/run/user/1000")), 1000), PathBuf::from("/run/user/1000/pock.sock"));
         assert_eq!(socket_path_in(Some(PathBuf::from("relative")), 7), PathBuf::from("/tmp/pock-7.sock"));
         assert_eq!(socket_path_in(None, 7), PathBuf::from("/tmp/pock-7.sock"));
+    }
+
+
+    #[test]
+    fn silent_listener_counts_as_running() {
+        let d = dir();
+        let p = d.path().join("s.sock");
+        let _busy = std::os::unix::net::UnixListener::bind(&p).unwrap();
+        assert!(matches!(Server::bind(&p), Err(IpcError::AlreadyRunning)));
+        assert!(ensure_daemon(&p, Path::new("/nonexistent"), Duration::from_millis(100)).is_ok());
+    }
+
+    #[test]
+    fn slow_request_does_not_block_others() {
+        let d = dir();
+        let p = d.path().join("s.sock");
+        let _h = Server::bind(&p).unwrap().spawn(|r| {
+            if r == Request::Reload {
+                std::thread::sleep(Duration::from_millis(800));
+            }
+            Response::ok()
+        });
+        let slow = { let p = p.clone(); std::thread::spawn(move || send(&p, &Request::Reload, Duration::from_secs(2))) };
+        std::thread::sleep(Duration::from_millis(50));
+        let start = std::time::Instant::now();
+        assert!(send(&p, &Request::Ping, Duration::from_secs(1)).unwrap().ok);
+        assert!(start.elapsed() < Duration::from_millis(300));
+        assert!(slow.join().unwrap().unwrap().ok);
     }
 
 }

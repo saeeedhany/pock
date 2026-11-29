@@ -6,7 +6,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
-use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt as _, EventMask, KeyButMask, Window};
+use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt as _, EventMask, Window};
 use x11rb::rust_connection::RustConnection;
 
 use crate::app::MAX_INPUT_BYTES;
@@ -20,7 +20,7 @@ use crate::popup::{Action, Controller, Effect, PickerInput, SCROLL_STEP};
 use crate::route;
 use crate::speech::Speaker;
 use crate::theme::{self, Theme};
-use crate::x11::{self, Atoms, Bindings, Clipboard, Keymap, Monitor, PopupWindow, X11Error};
+use crate::x11::{self, Atoms, Bindings, Clipboard, KeyIntent, Keymap, Monitor, PopupWindow, Which, X11Error};
 
 const SELECTION_TIMEOUT: Duration = Duration::from_millis(300);
 const GRAB_ATTEMPTS: u32 = 40;
@@ -53,6 +53,7 @@ impl From<x11rb::errors::ConnectionError> for DaemonError {
 enum Msg {
     Ipc(Request, Sender<Response>),
     Translated(u64, Box<Result<Translation, String>>),
+    SpeechFailed(String),
 }
 
 struct Waker {
@@ -99,13 +100,14 @@ struct Daemon {
     anchor: (i16, i16),
     monitor: Monitor,
     rounded: bool,
+    speaking: Option<u64>,
 }
 
 fn now() -> i64 {
     SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
-fn load_settings(conn: &RustConnection, root: Window, atoms: &Atoms, path: &Path) -> Result<Settings, DaemonError> {
+fn load_settings(conn: &RustConnection, root: Window, atoms: &Atoms, path: &Path, tx: &Sender<Msg>, waker: &Arc<Waker>) -> Result<Settings, DaemonError> {
     let env_lang = std::env::var("LANG").ok();
     let config = config::load(path, env_lang.as_deref())?;
     let xres = theme::xresources(&x11::resource_text(conn, root, atoms));
@@ -117,7 +119,14 @@ fn load_settings(conn: &RustConnection, root: Window, atoms: &Atoms, path: &Path
     let theme = theme::resolve(&config.colors, &xres, wal.as_ref());
     let bindings = Bindings::from_config(&config.keys).map_err(DaemonError::Other)?;
     let chain = Arc::new(engine::build_chain(&config.engines, None)?);
-    let speaker = Speaker::new(config.speech.provider, Duration::from_millis(config.engines.timeout_ms));
+    let mut speaker = Speaker::new(config.speech.provider, Duration::from_millis(config.engines.timeout_ms));
+    let speech_tx = tx.clone();
+    let speech_waker = waker.clone();
+    speaker.on_error(move |e| {
+        if speech_tx.send(Msg::SpeechFailed(e.to_string())).is_ok() {
+            speech_waker.wake();
+        }
+    });
     Ok(Settings { config, theme, bindings, chain, speaker })
 }
 
@@ -127,7 +136,9 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
     let root = conn.setup().roots[screen].root;
     let atoms = Atoms::new(conn.as_ref()).map_err(X11Error::from)?.reply().map_err(X11Error::from)?;
     let control = x11::create_control_window(conn.as_ref(), screen)?;
-    let settings = load_settings(&conn, root, &atoms, config_path)?;
+    let (tx, rx) = channel();
+    let waker = Arc::new(Waker { conn: conn.clone(), window: control, atom: atoms._POCK_WAKE });
+    let settings = load_settings(&conn, root, &atoms, config_path, &tx, &waker)?;
     let store = match Store::open(&config::history_path()) {
         Ok(s) => Some(s),
         Err(e) => {
@@ -141,13 +152,14 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
         eprintln!("pock: warning: clicks outside the popup will not close it: {e}");
     }
     let renderer = Renderer::new();
-    let (tx, rx) = channel();
-    let waker = Arc::new(Waker { conn: conn.clone(), window: control, atom: atoms._POCK_WAKE });
 
     let server = Server::bind(socket)?;
     let ipc_tx = tx.clone();
     let ipc_waker = waker.clone();
     let _guard = server.spawn(move |req| {
+        if req == Request::Ping {
+            return Response::ok();
+        }
         let (reply_tx, reply_rx) = channel();
         if ipc_tx.send(Msg::Ipc(req, reply_tx)).is_err() {
             return Response::error("daemon is shutting down");
@@ -178,6 +190,7 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
         anchor: (0, 0),
         monitor: Monitor { x: 0, y: 0, w: 1920, h: 1080 },
         rounded: false,
+        speaking: None,
     };
     daemon.event_loop()
 }
@@ -214,6 +227,12 @@ impl Daemon {
                     let effects = self.controller.translated(id, *result);
                     self.run(effects);
                 }
+                Msg::SpeechFailed(message) => {
+                    if let Some(id) = self.speaking {
+                        let effects = self.controller.notice(id, &message);
+                        self.run(effects);
+                    }
+                }
             }
             while let Some(ev) = self.pending.pop_front() {
                 self.handle_event(ev)?;
@@ -225,8 +244,9 @@ impl Daemon {
     fn handle_request(&mut self, req: Request) -> Response {
         match req {
             Request::Ping | Request::Quit => Response::ok(),
-            Request::Reload => match load_settings(&self.conn, self.root, &self.atoms, &self.config_path) {
+            Request::Reload => match load_settings(&self.conn, self.root, &self.atoms, &self.config_path, &self.tx, &self.waker) {
                 Ok(s) => {
+                    self.settings.speaker.stop();
                     self.settings = s;
                     Response::ok()
                 }
@@ -246,12 +266,7 @@ impl Daemon {
         self.rounded = self.window.is_argb() && x11::compositor_running(self.conn.as_ref(), self.screen).unwrap_or(false);
         let text = match text {
             Some(t) => Some(t),
-            None => {
-                let mut events = Vec::new();
-                let read = x11::read_text(self.conn.as_ref(), self.control, &self.atoms, SELECTION_TIMEOUT, MAX_INPUT_BYTES, &mut events);
-                self.pending.extend(events);
-                read?
-            }
+            None => self.read_selection_text()?,
         };
         let effects = self.controller.open(text);
         self.run(effects);
@@ -259,6 +274,23 @@ impl Daemon {
             eprintln!("pock: warning: could not grab the keyboard, use the mouse to close the popup");
         }
         Ok(())
+    }
+
+    fn read_selection_text(&mut self) -> Result<Option<String>, DaemonError> {
+        let mut events = Vec::new();
+        let primary = x11::read_selection(self.conn.as_ref(), self.control, &self.atoms, Which::Primary, SELECTION_TIMEOUT, MAX_INPUT_BYTES, &mut events);
+        self.pending.extend(events.drain(..));
+        let primary = primary?;
+        if primary.as_deref().is_some_and(|t| !t.trim().is_empty()) {
+            return Ok(primary);
+        }
+        let owner = self.conn.get_selection_owner(self.atoms.CLIPBOARD)?.reply().map_err(X11Error::from)?.owner;
+        if owner == self.control {
+            return Ok(self.clipboard.text().map(str::to_string));
+        }
+        let clipboard = x11::read_selection(self.conn.as_ref(), self.control, &self.atoms, Which::Clipboard, SELECTION_TIMEOUT, MAX_INPUT_BYTES, &mut events);
+        self.pending.extend(events);
+        Ok(clipboard?)
     }
 
     fn run(&mut self, effects: Vec<Effect>) {
@@ -295,7 +327,13 @@ impl Daemon {
                 if self.settings.speaker.is_playing() {
                     self.settings.speaker.stop();
                 } else {
-                    self.settings.speaker.speak(&text, &lang).map_err(|e| DaemonError::Other(e.to_string()))?;
+                    self.speaking = self.controller.current_id();
+                    if let Err(e) = self.settings.speaker.speak(&text, &lang)
+                        && let Some(id) = self.speaking
+                    {
+                        let effects = self.controller.notice(id, &e.to_string());
+                        self.run(effects);
+                    }
                 }
             }
             Effect::Close => {
@@ -346,9 +384,23 @@ impl Daemon {
                 }
             }
             Event::KeyPress(k) if self.window.is_visible() => {
-                let shift = k.state.contains(KeyButMask::SHIFT) || k.state.contains(KeyButMask::LOCK);
-                let control = k.state.contains(KeyButMask::CONTROL);
+                let mods = u16::from(k.state);
+                let shift = mods & (x11::MOD_SHIFT | x11::MOD_LOCK) != 0;
                 let sym = self.keymap.keysym(k.detail, shift);
+                match x11::classify(sym, mods, self.settings.bindings.popup_chord()) {
+                    KeyIntent::Popup => {
+                        if let Err(e) = self.open(None) {
+                            eprintln!("pock: {e}");
+                        }
+                        return Ok(());
+                    }
+                    KeyIntent::Foreign => {
+                        let effects = self.controller.dismiss();
+                        self.run(effects);
+                        return Ok(());
+                    }
+                    KeyIntent::Plain => {}
+                }
                 if self.controller.popup().is_some_and(|p| p.picker.is_some()) {
                     let input = match sym {
                         KEY_ESCAPE => Some(PickerInput::Cancel),
@@ -356,14 +408,13 @@ impl Daemon {
                         KEY_BACKSPACE => Some(PickerInput::Backspace),
                         KEY_UP => Some(PickerInput::Up),
                         KEY_DOWN => Some(PickerInput::Down),
-                        _ if control => None,
                         other => x11::keysym_char(other).map(PickerInput::Char),
                     };
                     if let Some(input) = input {
                         let effects = self.controller.picker_input(input);
                         self.run(effects);
                     }
-                } else if !control && let Some(action) = self.settings.bindings.action(sym) {
+                } else if let Some(action) = self.settings.bindings.action(sym) {
                     self.act(action);
                 }
             }

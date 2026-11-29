@@ -8,7 +8,7 @@ pub mod window;
 pub use atoms::Atoms;
 pub use clipboard::Clipboard;
 pub use display::{Monitor, compositor_running, monitor_at, monitors, place, pointer, resource_text};
-pub use keys::{Bindings, Keymap, key_name_to_keysym, keysym_char};
+pub use keys::{Bindings, KeyIntent, Keymap, MOD_LOCK, MOD_SHIFT, classify, key_name_to_keysym, keysym_char, parse_chord};
 pub use selection::{Which, read_selection, read_text};
 pub use window::{PopupWindow, create_control_window, grab_keyboard, select_raw_buttons, ungrab_keyboard};
 

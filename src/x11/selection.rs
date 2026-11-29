@@ -73,7 +73,8 @@ pub fn read_selection(
         Which::Primary => atoms.PRIMARY,
         Which::Clipboard => atoms.CLIPBOARD,
     };
-    if conn.get_selection_owner(selection)?.reply()?.owner == x11rb::NONE {
+    let owner = conn.get_selection_owner(selection)?.reply()?.owner;
+    if owner == x11rb::NONE || owner == window {
         return Ok(None);
     }
     let deadline = Instant::now() + timeout;

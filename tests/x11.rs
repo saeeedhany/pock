@@ -367,7 +367,8 @@ fn second_popup_replaces_first() {
     assert!(d.run(&["popup", "--text", "two"]).status.success());
     assert_eq!(viewable_pock_windows(), 1);
     assert!(wait_until(8000, || d.history().contains("two")));
-    assert!(!d.history().contains("one\t") || d.history().lines().count() <= 2);
+    std::thread::sleep(Duration::from_millis(1500));
+    assert!(!d.history().contains("\tone\t"), "late result for the first popup was recorded: {}", d.history());
     xdotool(&["key", "Escape"]);
 }
 
@@ -396,4 +397,80 @@ fn popup_starts_daemon() {
     assert!(env_cmd(dir.path(), &bin()).arg("reload").status().unwrap().success());
     xdotool(&["key", "Escape"]);
     assert!(env_cmd(dir.path(), &bin()).arg("quit").status().unwrap().success());
+}
+
+fn set_primary(text: &str) {
+    let mut xclip = std::process::Command::new("xclip").args(["-selection", "primary"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    {
+        use std::io::Write;
+        xclip.stdin.take().unwrap().write_all(text.as_bytes()).unwrap();
+    }
+    xclip.wait().unwrap();
+}
+
+#[test]
+#[ignore]
+fn shortcut_again_reopens_with_new_selection() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    set_primary("see you tomorrow");
+    xdotool(&["key", "super+t"]);
+    assert!(wait_until(8000, || d.history().contains("see you tomorrow")), "history: {}", d.history());
+    assert_eq!(viewable_pock_windows(), 1);
+    xdotool(&["key", "Escape"]);
+}
+
+#[test]
+#[ignore]
+fn other_window_manager_chords_close_the_popup() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    xdotool(&["key", "super+j"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+}
+
+#[test]
+#[ignore]
+fn own_clipboard_is_read_without_stalling() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "hello from pock"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("hello from pock")));
+    xdotool(&["key", "shift+y"]);
+    xdotool(&["key", "Escape"]);
+    clear(false);
+    let start = Instant::now();
+    assert!(d.run(&["popup"]).status.success());
+    assert!(start.elapsed() < Duration::from_millis(200), "took {:?}", start.elapsed());
+    let json: serde_json::Value = serde_json::from_slice(&d.run(&["history", "--json"]).stdout).unwrap();
+    assert_eq!(json[0]["use_count"], 2, "{json}");
+    xdotool(&["key", "Escape"]);
+}
+
+#[test]
+#[ignore]
+fn busy_daemon_still_counts_as_running() {
+    let d = Daemon::start();
+    let _o = owner(false, b"x".to_vec(), Mode::Silent);
+    let _c = owner(true, b"x".to_vec(), Mode::Silent);
+    xdotool(&["mousemove", "300", "300"]);
+    let dir = d.dir.path().to_path_buf();
+    let slow = std::thread::spawn(move || env_cmd(&dir, &bin()).arg("popup").output().unwrap());
+    std::thread::sleep(Duration::from_millis(80));
+    let mut second = env_cmd(d.dir.path(), &bin()).arg("daemon").stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let exited = wait_until(3000, || second.try_wait().ok().flatten().is_some());
+    if !exited {
+        let _ = second.kill();
+        let _ = second.wait();
+        panic!("a second daemon started while the first was busy");
+    }
+    let out = second.wait_with_output().unwrap();
+    assert!(!out.status.success());
+    assert!(String::from_utf8_lossy(&out.stderr).contains("already running"));
+    let other = d.run(&["popup", "--text", "second"]);
+    assert!(other.status.success(), "{}", String::from_utf8_lossy(&other.stderr));
+    assert!(slow.join().unwrap().status.success());
+    xdotool(&["key", "Escape"]);
 }

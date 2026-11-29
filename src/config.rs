@@ -66,6 +66,7 @@ pub struct KeysConfig {
     pub alternatives: String,
     pub retry: String,
     pub close: String,
+    pub popup: String,
 }
 
 impl Default for KeysConfig {
@@ -80,6 +81,7 @@ impl Default for KeysConfig {
             alternatives: "a".into(),
             retry: "r".into(),
             close: "Escape".into(),
+            popup: "super+t".into(),
         }
     }
 }
@@ -321,6 +323,9 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
             if value.trim().is_empty() {
                 return Err(ConfigError::Invalid(format!("keys.{name} must not be empty")));
             }
+        }
+        if k.popup.trim().is_empty() {
+            return Err(invalid("keys.popup must not be empty"));
         }
         config.keys = k;
     }

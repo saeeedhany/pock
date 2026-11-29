@@ -72,15 +72,22 @@ struct State {
     child: Option<Child>,
 }
 
+type ErrorHandler = Arc<dyn Fn(SpeechError) + Send + Sync>;
+
 pub struct Speaker {
     provider: SpeechProvider,
     timeout: Duration,
     state: Arc<Mutex<State>>,
+    on_error: Option<ErrorHandler>,
 }
 
 impl Speaker {
     pub fn new(provider: SpeechProvider, timeout: Duration) -> Speaker {
-        Speaker { provider, timeout, state: Arc::new(Mutex::new(State::default())) }
+        Speaker { provider, timeout, state: Arc::new(Mutex::new(State::default())), on_error: None }
+    }
+
+    pub fn on_error(&mut self, handler: impl Fn(SpeechError) + Send + Sync + 'static) {
+        self.on_error = Some(Arc::new(handler));
     }
 
     pub fn speak(&self, text: &str, lang: &str) -> Result<(), SpeechError> {
@@ -101,6 +108,7 @@ impl Speaker {
                 let chunks = tts_chunks(text);
                 let lang = lang.to_string();
                 let timeout = self.timeout;
+                let on_error = self.on_error.clone();
                 std::thread::spawn(move || {
                     let result = play_google(&state, generation, &chunks, &lang, timeout);
                     let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
@@ -108,8 +116,12 @@ impl Speaker {
                         s.playing = false;
                         s.player = None;
                     }
+                    drop(s);
                     if let Err(e) = result {
-                        eprintln!("pock: {e}");
+                        match &on_error {
+                            Some(handler) => handler(e),
+                            None => eprintln!("pock: {e}"),
+                        }
                     }
                 });
                 Ok(())
@@ -254,4 +266,19 @@ mod tests {
             Err(SpeechError::Empty)
         ));
     }
+
+    #[test]
+    fn async_failure_reaches_handler() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut s = Speaker::new(SpeechProvider::Google, Duration::from_millis(1));
+        s.on_error(move |e| {
+            let _ = tx.send(e.to_string());
+        });
+        s.speak("hello", "en").unwrap();
+        let msg = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+        assert!(msg.contains("pronunciation"), "{msg}");
+        s.wait();
+        assert!(!s.is_playing());
+    }
+
 }

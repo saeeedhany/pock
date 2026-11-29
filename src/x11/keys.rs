@@ -24,6 +24,55 @@ const NAMED: &[(&str, u32)] = &[
     ("Delete", 0xffff),
 ];
 
+pub const MOD_SHIFT: u16 = 1;
+pub const MOD_LOCK: u16 = 2;
+pub const MOD_CONTROL: u16 = 4;
+pub const MOD_ALT: u16 = 8;
+pub const MOD_NUMLOCK: u16 = 16;
+pub const MOD_SUPER: u16 = 64;
+
+const CHORD_MODS: u16 = MOD_SHIFT | MOD_CONTROL | MOD_ALT | MOD_SUPER;
+const FOREIGN_MODS: u16 = MOD_CONTROL | MOD_ALT | MOD_SUPER;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyIntent {
+    Popup,
+    Foreign,
+    Plain,
+}
+
+pub fn parse_chord(s: &str) -> Option<(u32, u16)> {
+    let parts: Vec<&str> = s.split('+').map(str::trim).collect();
+    let (key, mods) = parts.split_last()?;
+    let mut mask = 0;
+    for m in mods {
+        mask |= match m.to_lowercase().as_str() {
+            "shift" => MOD_SHIFT,
+            "ctrl" | "control" => MOD_CONTROL,
+            "alt" | "mod1" => MOD_ALT,
+            "super" | "mod4" | "win" => MOD_SUPER,
+            _ => return None,
+        };
+    }
+    let sym = key_name_to_keysym(key)?;
+    Some((lower(sym), mask))
+}
+
+fn lower(sym: u32) -> u32 {
+    if (0x41..=0x5a).contains(&sym) { sym + 0x20 } else { sym }
+}
+
+pub fn classify(keysym: u32, mods: u16, popup: Option<(u32, u16)>) -> KeyIntent {
+    let relevant = mods & CHORD_MODS;
+    if let Some((key, mask)) = popup
+        && lower(keysym) == key
+        && relevant == mask
+    {
+        return KeyIntent::Popup;
+    }
+    if relevant & FOREIGN_MODS != 0 { KeyIntent::Foreign } else { KeyIntent::Plain }
+}
+
 pub fn key_name_to_keysym(name: &str) -> Option<u32> {
     if let Some((_, k)) = NAMED.iter().find(|(n, _)| *n == name) {
         return Some(*k);
@@ -88,6 +137,7 @@ impl Keymap {
 #[derive(Debug)]
 pub struct Bindings {
     map: HashMap<u32, Action>,
+    popup: Option<(u32, u16)>,
 }
 
 fn action_for(name: &str) -> Action {
@@ -119,7 +169,12 @@ impl Bindings {
         for (sym, action) in [(0x6a, Action::ScrollDown), (0xff54, Action::ScrollDown), (0x6b, Action::ScrollUp), (0xff52, Action::ScrollUp)] {
             map.entry(sym).or_insert(action);
         }
-        Ok(Bindings { map })
+        let popup = parse_chord(&keys.popup).ok_or_else(|| format!("unknown key \"{}\" for keys.popup (use something like super+t)", keys.popup))?;
+        Ok(Bindings { map, popup: Some(popup) })
+    }
+
+    pub fn popup_chord(&self) -> Option<(u32, u16)> {
+        self.popup
     }
 
     pub fn action(&self, keysym: u32) -> Option<Action> {
@@ -185,4 +240,36 @@ mod tests {
         assert_eq!(km.keysym(10, true), 0x42);
         assert_eq!(km.keysym(99, false), 0);
     }
+
+    #[test]
+    fn chords_parse() {
+        assert_eq!(parse_chord("super+t"), Some((0x74, MOD_SUPER)));
+        assert_eq!(parse_chord("Alt+Shift+t"), Some((0x74, MOD_ALT | MOD_SHIFT)));
+        assert_eq!(parse_chord("ctrl+F5"), Some((0xffc2, MOD_CONTROL)));
+        assert_eq!(parse_chord("t"), Some((0x74, 0)));
+        assert_eq!(parse_chord("hyper+t"), None);
+        assert_eq!(parse_chord("super+"), None);
+    }
+
+    #[test]
+    fn key_intents() {
+        let chord = Some((0x74, MOD_SUPER));
+        assert_eq!(classify(0x74, MOD_SUPER, chord), KeyIntent::Popup);
+        assert_eq!(classify(0x74, MOD_SUPER | MOD_NUMLOCK, chord), KeyIntent::Popup);
+        assert_eq!(classify(0x78, MOD_SUPER, chord), KeyIntent::Foreign);
+        assert_eq!(classify(0x74, MOD_ALT, chord), KeyIntent::Foreign);
+        assert_eq!(classify(0x63, MOD_CONTROL, chord), KeyIntent::Foreign);
+        assert_eq!(classify(0x74, 0, chord), KeyIntent::Plain);
+        assert_eq!(classify(0x59, MOD_SHIFT, chord), KeyIntent::Plain);
+        assert_eq!(classify(0x74, MOD_SUPER, None), KeyIntent::Foreign);
+    }
+
+    #[test]
+    fn popup_chord_must_parse() {
+        let mut k = config::defaults(None).keys;
+        assert_eq!(k.popup, "super+t");
+        k.popup = "hyper+t".into();
+        assert!(Bindings::from_config(&k).unwrap_err().contains("keys.popup"));
+    }
+
 }
