@@ -16,6 +16,8 @@ const BUTTON_GAP: f32 = 6.0;
 const BUTTON_PAD_X: f32 = 10.0;
 const BUTTON_PAD_Y: f32 = 5.0;
 const SECTION_GAP: f32 = 10.0;
+const PIN_RADIUS: f32 = 3.5;
+const PIN_ROOM: f32 = 12.0;
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Rect {
@@ -341,7 +343,13 @@ impl Renderer {
         let mut l = head_l;
         self.draw(&mut pixmap, &mut l, pad, pad, None);
         let mut r = head_r;
-        self.draw(&mut pixmap, &mut r, pad, pad, None);
+        let pin_room = if popup.pinned { PIN_ROOM } else { 0.0 };
+        self.draw(&mut pixmap, &mut r, pad - pin_room, pad, None);
+        if popup.pinned
+            && let Some(dot) = PathBuilder::from_circle(pad + content_w - PIN_RADIUS, pad + header_h / 2.0, PIN_RADIUS)
+        {
+            pixmap.fill_path(&dot, &paint(theme.accent), tiny_skia::FillRule::Winding, Transform::identity(), None);
+        }
 
         let mut buttons = Vec::new();
         let mut bx = pad;
@@ -511,6 +519,32 @@ mod tests {
         (min_x, max_x)
     }
 
+    fn count_color(f: &Frame, y0: f32, y1: f32, c: Color) -> usize {
+        let close = |a: u8, b: u8| a.abs_diff(b) <= 8;
+        let mut n = 0;
+        for y in (y0.max(0.0) as u32)..(y1.min(f.pixmap.height() as f32) as u32) {
+            for x in 0..f.pixmap.width() {
+                let p = f.pixmap.pixel(x, y).unwrap().demultiply();
+                if close(p.red(), c.r) && close(p.green(), c.g) && close(p.blue(), c.b) {
+                    n += 1;
+                }
+            }
+        }
+        n
+    }
+
+    #[test]
+    fn pinned_popup_shows_pin_mark() {
+        let (mut r, c, t) = setup();
+        let mut p = ready("hello", "مرحبا", "en", "ar");
+        let accent_in_header = |f: &Frame| count_color(f, 0.0, c.popup.padding + 24.0, t.accent);
+        let plain = draw(&mut r, &c, &t, &p, 600, false);
+        p.pinned = true;
+        let pinned = draw(&mut r, &c, &t, &p, 600, false);
+        assert!(accent_in_header(&pinned) >= 20, "{}", accent_in_header(&pinned));
+        assert!(accent_in_header(&pinned) > accent_in_header(&plain) + 15);
+    }
+
     #[test]
     fn bgra_swaps_channels() {
         let mut p = tiny_skia::Pixmap::new(1, 1).unwrap();
@@ -651,8 +685,10 @@ mod tests {
         let ar = ready("الجو جميل اليوم، هيا نتمشى قليلا", "The weather is nice today, let's take a little walk", "ar", "en");
         let mut picker = ready("hello", "مرحبا", "en", "ar");
         picker.picker = Some(Picker { query: "fr".into(), selected: 0 });
+        let mut pinned = ar.clone();
+        pinned.pinned = true;
         let failed = popup("good morning", Phase::Failed("all engines failed: google: timed out; mymemory: timed out".into()));
-        for (name, p) in [("en_ar", &en), ("ar_en", &ar), ("picker", &picker), ("failed", &failed)] {
+        for (name, p) in [("en_ar", &en), ("ar_en", &ar), ("picker", &picker), ("pinned", &pinned), ("failed", &failed)] {
             r.render(p, &theme, &config.popup, &config.keys, 700, true).pixmap.save_png(dir.join(format!("{name}.png"))).unwrap();
         }
         let mut expanded = en.clone();
