@@ -26,6 +26,8 @@ csv = "1.4"
 time = { version = "0.3", features = ["local-offset", "formatting", "parsing", "macros"] }
 unicode-normalization = "0.1"
 rodio = { version = "0.23", default-features = false, features = ["playback", "mp3"] }
+tiny-skia = "0.12"
+cosmic-text = "0.19"
 
 [dev-dependencies]
 assert_cmd = "2"
