@@ -18,6 +18,7 @@ pub enum Action {
     Close,
     ScrollUp,
     ScrollDown,
+    TogglePin,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -75,6 +76,7 @@ pub struct Popup {
     pub picker: Option<Picker>,
     pub scroll: f32,
     pub notice: Option<String>,
+    pub pinned: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -106,7 +108,7 @@ impl Controller {
 
     fn new_popup(&mut self, text: String, source: Option<String>, target: Option<String>, phase: Phase) -> &mut Popup {
         let id = self.fresh_id();
-        self.popup.insert(Popup { id, source_text: text, source, target, phase, expanded: false, picker: None, scroll: 0.0, notice: None })
+        self.popup.insert(Popup { id, source_text: text, source, target, phase, expanded: false, picker: None, scroll: 0.0, notice: None, pinned: false })
     }
 
     fn start(&mut self, text: String, source: Option<String>, target: Option<String>) -> Vec<Effect> {
@@ -220,6 +222,10 @@ impl Controller {
             Action::Close => {
                 self.popup = None;
                 vec![Effect::Close]
+            }
+            Action::TogglePin => {
+                p.pinned = !p.pinned;
+                vec![Effect::Redraw]
             }
             Action::ScrollUp | Action::ScrollDown => Vec::new(),
         }
@@ -531,4 +537,25 @@ mod tests {
         assert!(e.iter().any(|x| matches!(x, Effect::Record(t) if t.source_text == "hello")));
     }
 
+    #[test]
+    fn pin_toggles_and_new_popup_starts_unpinned() {
+        let mut c = Controller::default();
+        c.open(Some("hello".into()));
+        assert_eq!(c.action(Action::TogglePin), vec![Effect::Redraw]);
+        assert!(c.popup().unwrap().pinned);
+        c.action(Action::TogglePin);
+        assert!(!c.popup().unwrap().pinned);
+        c.action(Action::TogglePin);
+        c.open(Some("other".into()));
+        assert!(!c.popup().unwrap().pinned);
+    }
+
+    #[test]
+    fn pin_is_ignored_while_picker_is_open() {
+        let mut c = Controller::default();
+        c.open(Some("hello".into()));
+        c.action(Action::PickTarget);
+        assert!(c.action(Action::TogglePin).is_empty());
+        assert!(!c.popup().unwrap().pinned);
+    }
 }

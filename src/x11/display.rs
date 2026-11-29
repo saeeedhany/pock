@@ -30,6 +30,13 @@ pub fn place(pointer: (i16, i16), size: (u16, u16), monitor: &Monitor, gap: i16)
     (x as i16, y as i16)
 }
 
+pub fn clamp(pos: (i16, i16), size: (u16, u16), monitor: &Monitor) -> (i16, i16) {
+    let (mx, my) = (monitor.x as i32, monitor.y as i32);
+    let x = (pos.0 as i32).min(mx + monitor.w as i32 - size.0 as i32).max(mx);
+    let y = (pos.1 as i32).min(my + monitor.h as i32 - size.1 as i32).max(my);
+    (x as i16, y as i16)
+}
+
 pub fn monitor_at(monitors: &[Monitor], p: (i16, i16)) -> Monitor {
     let inside = |m: &&Monitor| {
         let (x, y) = (p.0 as i32, p.1 as i32);
@@ -111,6 +118,15 @@ mod tests {
         let m = Monitor { x: 1920, y: 0, w: 1280, h: 1024 };
         let (x, y) = place((3190, 10), (460, 200), &m, 12);
         assert!(x >= 1920 && x + 460 <= 3200 && y >= 0, "{x} {y}");
+    }
+
+    #[test]
+    fn clamp_keeps_inside_monitor() {
+        let m = Monitor { x: 0, y: 0, w: 1000, h: 800 };
+        assert_eq!(clamp((-50, 900), (200, 100), &m), (0, 700));
+        assert_eq!(clamp((10, 20), (200, 100), &m), (10, 20));
+        let right = Monitor { x: 1000, y: 0, w: 1000, h: 800 };
+        assert_eq!(clamp((10, 20), (200, 100), &right), (1000, 20));
     }
 
     #[test]

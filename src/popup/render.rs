@@ -476,7 +476,7 @@ mod tests {
     }
 
     fn popup(source: &str, phase: Phase) -> Popup {
-        Popup { id: 1, source_text: source.into(), source: None, target: None, phase, expanded: false, picker: None, scroll: 0.0, notice: None }
+        Popup { id: 1, source_text: source.into(), source: None, target: None, phase, expanded: false, picker: None, scroll: 0.0, notice: None, pinned: false }
     }
 
     fn ready(source: &str, text: &str, sl: &str, tl: &str) -> Popup {

@@ -67,6 +67,7 @@ pub struct KeysConfig {
     pub retry: String,
     pub close: String,
     pub popup: String,
+    pub pin: String,
 }
 
 impl Default for KeysConfig {
@@ -82,12 +83,13 @@ impl Default for KeysConfig {
             retry: "r".into(),
             close: "Escape".into(),
             popup: "super+t".into(),
+            pin: "space".into(),
         }
     }
 }
 
 impl KeysConfig {
-    pub fn entries(&self) -> [(&'static str, &str); 9] {
+    pub fn entries(&self) -> [(&'static str, &str); 10] {
         [
             ("copy", &self.copy),
             ("copy_source", &self.copy_source),
@@ -98,6 +100,7 @@ impl KeysConfig {
             ("alternatives", &self.alternatives),
             ("retry", &self.retry),
             ("close", &self.close),
+            ("pin", &self.pin),
         ]
     }
 }
@@ -371,6 +374,13 @@ pub fn history_path() -> PathBuf {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pin_key_parses_and_defaults_to_space() {
+        assert_eq!(defaults(None).keys.pin, "space");
+        let c = parse("[keys]\npin = \"p\"\n", None).unwrap();
+        assert_eq!(c.keys.pin, "p");
+    }
 
     #[test]
     fn defaults_from_env() {

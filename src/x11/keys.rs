@@ -150,6 +150,7 @@ fn action_for(name: &str) -> Action {
         "target" => Action::PickTarget,
         "alternatives" => Action::ToggleAlternatives,
         "retry" => Action::Retry,
+        "pin" => Action::TogglePin,
         _ => Action::Close,
     }
 }
@@ -215,6 +216,20 @@ mod tests {
         assert_eq!(b.action(0x6a), Some(Action::ScrollDown));
         assert_eq!(b.action(0xff52), Some(Action::ScrollUp));
         assert_eq!(b.action(0x7a), None);
+    }
+
+    #[test]
+    fn space_pins_by_default() {
+        let b = Bindings::from_config(&config::defaults(None).keys).unwrap();
+        assert_eq!(b.action(0x20), Some(Action::TogglePin));
+    }
+
+    #[test]
+    fn pin_key_clash_names_both() {
+        let mut k = config::defaults(None).keys;
+        k.pin = "y".into();
+        let e = Bindings::from_config(&k).unwrap_err();
+        assert!(e.contains("keys.copy") && e.contains("keys.pin"), "{e}");
     }
 
     #[test]
