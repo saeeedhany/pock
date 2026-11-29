@@ -7,6 +7,7 @@ pub mod history;
 pub mod ipc;
 pub mod lang;
 pub mod model;
+pub mod ocr;
 pub mod output;
 pub mod popup;
 pub mod route;
