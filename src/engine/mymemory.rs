@@ -9,6 +9,11 @@ use crate::model::Translation;
 pub const MYMEMORY_MAX_BYTES: usize = 480;
 
 const URL: &str = "https://api.mymemory.translated.net/get";
+pub const AUTODETECT: &str = "Autodetect";
+
+fn source_param(source: Option<&str>, detected: Option<String>) -> String {
+    source.map(str::to_string).or(detected).unwrap_or_else(|| AUTODETECT.to_string())
+}
 const INLINE_TAGS: &[&str] = &["g", "x", "bx", "ex"];
 
 pub struct MyMemory {
@@ -22,7 +27,8 @@ impl MyMemory {
     }
 
     fn call(&self, text: &str, source: &str, target: &str) -> Result<Translation, EngineError> {
-        let pair = format!("{}|{}", lang::mymemory_code(source), lang::mymemory_code(target));
+        let from = if source == AUTODETECT { AUTODETECT.to_string() } else { lang::mymemory_code(source) };
+        let pair = format!("{from}|{}", lang::mymemory_code(target));
         let mut req = self.agent.get(URL).query("q", text).query("langpair", &pair);
         if let Some(email) = &self.email {
             req = req.query("de", email);
@@ -43,17 +49,19 @@ impl Engine for MyMemory {
     }
 
     fn translate(&self, req: &Request) -> Result<Translation, EngineError> {
-        let source = match req.source {
-            Some(s) => s.to_string(),
-            None => lang::detect(req.text).unwrap_or_else(|| "en".to_string()),
-        };
+        let detected = if req.source.is_none() { lang::detect(req.text) } else { None };
+        let mut source = source_param(req.source, detected);
         let chunks = chunk::split(req.text, MYMEMORY_MAX_BYTES);
         let mut texts = Vec::with_capacity(chunks.len());
         for c in &chunks {
             if c.trim().is_empty() {
                 texts.push(c.to_string());
             } else {
-                texts.push(self.call(c, &source, req.target)?.text);
+                let t = self.call(c, &source, req.target)?;
+                if source == AUTODETECT {
+                    source = t.source_lang.clone();
+                }
+                texts.push(t.text);
             }
         }
         Ok(Translation {
@@ -101,10 +109,16 @@ pub fn parse(body: &str, source_text: &str, source: &str, target: &str) -> Resul
     let Some(text) = answers.iter().find(|t| !adds_marks(t, source_text)).or(answers.first()).cloned() else {
         return Err(EngineError::BadResponse("empty translation".to_string()));
     };
+    let source_lang = if source == AUTODETECT {
+        let found = root.get("responseData").and_then(|d| d.get("detectedLanguage")).and_then(Value::as_str);
+        found.map_or("auto".to_string(), |f| lang::normalize(f).map_or(f.to_string(), str::to_string))
+    } else {
+        source.to_string()
+    };
     Ok(Translation {
         source_text: source_text.to_string(),
         text,
-        source_lang: source.to_string(),
+        source_lang,
         target_lang: target.to_string(),
         engine: "mymemory".to_string(),
         ..Default::default()
@@ -247,6 +261,21 @@ mod tests {
     fn arabic_digits_match_western_ones() {
         let body = r#"{"responseData":{"translatedText":"الغرفة ١٠١"},"responseStatus":200,"matches":[{"translation":"غرفة"}]}"#;
         assert_eq!(parse(body, "room 101", "en", "ar").unwrap().text, "الغرفة ١٠١");
+    }
+
+    #[test]
+    fn unknown_source_is_left_for_mymemory_to_detect() {
+        assert_eq!(source_param(None, None), AUTODETECT);
+        assert_eq!(source_param(None, Some("fr".into())), "fr");
+        assert_eq!(source_param(Some("de"), None), "de");
+    }
+
+    #[test]
+    fn detected_language_becomes_the_source() {
+        let body = r#"{"responseData":{"translatedText":"Good night","detectedLanguage":"fr"},"responseStatus":200,"matches":[]}"#;
+        assert_eq!(parse(body, "bonne nuit", AUTODETECT, "en").unwrap().source_lang, "fr");
+        let without = r#"{"responseData":{"translatedText":"Good night"},"responseStatus":200,"matches":[]}"#;
+        assert_eq!(parse(without, "bonne nuit", AUTODETECT, "en").unwrap().source_lang, "auto");
     }
 
     #[test]

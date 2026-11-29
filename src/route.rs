@@ -1,5 +1,5 @@
 use crate::config::Languages;
-use crate::engine::{Chain, ChainError, Request};
+use crate::engine::{Chain, ChainError, EngineError, Request};
 use crate::lang;
 use crate::model::Translation;
 
@@ -50,7 +50,13 @@ pub fn translate_routed(
     {
         return Err(RouteError::SameLanguage(found));
     }
-    let first = chain.translate(&Request { text, source, target: &target })?;
+    let first = match chain.translate(&Request { text, source, target: &target }) {
+        Ok(t) => t,
+        Err(e) if nowhere_else(&target) && e.attempts.iter().any(|(_, a)| matches!(a, EngineError::Unsupported(m) if m.contains("distinct"))) => {
+            return Err(RouteError::SameLanguage(target));
+        }
+        Err(e) => return Err(e.into()),
+    };
     if nowhere_else(&first.source_lang) && first.source_lang == target {
         return Err(RouteError::SameLanguage(first.source_lang));
     }
@@ -119,6 +125,24 @@ mod tests {
     fn engine_finding_the_same_language_asks_too() {
         let (c, _) = chain("en");
         let e = translate_routed(&c, "ok", None, None, &english_only()).unwrap_err();
+        assert_eq!(e, RouteError::SameLanguage("en".into()));
+    }
+
+    struct Refuses;
+
+    impl Engine for Refuses {
+        fn name(&self) -> &'static str {
+            "mymemory"
+        }
+        fn translate(&self, _: &Request) -> Result<Translation, EngineError> {
+            Err(EngineError::Unsupported("please select two distinct languages".into()))
+        }
+    }
+
+    #[test]
+    fn engine_refusing_two_equal_languages_asks_too() {
+        let c = Chain::new(vec![Box::new(Refuses)]);
+        let e = translate_routed(&c, "good evening", None, None, &english_only()).unwrap_err();
         assert_eq!(e, RouteError::SameLanguage("en".into()));
     }
 
