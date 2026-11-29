@@ -13,17 +13,18 @@ const DATA_TYPES: &[&str] = &["t", "bd", "at", "md", "rm", "ex"];
 
 pub struct Google {
     agent: ureq::Agent,
+    url: String,
 }
 
 impl Google {
-    pub fn new(timeout: Duration) -> Google {
-        Google { agent: agent(timeout) }
+    pub fn new(timeout: Duration, url: Option<String>) -> Google {
+        Google { agent: agent(timeout), url: url.unwrap_or_else(|| URL.to_string()) }
     }
 
     fn call(&self, text: &str, source: &str, target: &str) -> Result<Translation, EngineError> {
         let mut req = self
             .agent
-            .post(URL)
+            .post(&self.url)
             .query("client", "gtx")
             .query("sl", source)
             .query("tl", target)
@@ -190,6 +191,42 @@ mod tests {
 
     const WORD: &str = include_str!("../../tests/fixtures/google_word_en_ar.json");
     const MULTI: &str = include_str!("../../tests/fixtures/google_multiline_en_ar.json");
+
+    fn serve_once(body: &'static str) -> (String, std::thread::JoinHandle<String>) {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/translate_a/single", listener.local_addr().unwrap());
+        let handle = std::thread::spawn(move || {
+            let (mut s, _) = listener.accept().unwrap();
+            let mut buf = vec![0u8; 65536];
+            let mut got = Vec::new();
+            loop {
+                let n = s.read(&mut buf).unwrap();
+                got.extend_from_slice(&buf[..n]);
+                let text = String::from_utf8_lossy(&got);
+                if let Some(end) = text.find("\r\n\r\n") {
+                    let len = text[..end].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
+                    if got.len() >= end + 4 + len {
+                        break;
+                    }
+                }
+            }
+            write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", body.len(), body).unwrap();
+            String::from_utf8_lossy(&got).into_owned()
+        });
+        (url, handle)
+    }
+
+    #[test]
+    fn custom_url_is_used() {
+        let (url, server) = serve_once(WORD);
+        let g = Google::new(Duration::from_secs(5), Some(url));
+        let t = g.translate(&Request { text: "run", source: Some("en"), target: "ar" }).unwrap();
+        assert!(!t.text.is_empty());
+        let request = server.join().unwrap();
+        assert!(request.starts_with("POST /translate_a/single?"), "{request}");
+        assert!(request.contains("q=run"), "{request}");
+    }
     const AR_EN: &str = include_str!("../../tests/fixtures/google_ar_en.json");
     const BLOCKED: &str = include_str!("../../tests/fixtures/google_blocked.html");
 

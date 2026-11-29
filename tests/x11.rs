@@ -235,11 +235,63 @@ fn bin() -> String {
     assert_cmd::cargo::cargo_bin("pock").display().to_string()
 }
 
+const FAKE_GOOGLE_REPLY: &str = r#"{"sentences":[{"trans":"صباح الخير","orig":"good morning"}],"src":"en"}"#;
+
+fn handle_fake_google(mut stream: std::net::TcpStream) {
+    use std::io::{Read, Write};
+    let mut buf = [0u8; 8192];
+    let mut got = Vec::new();
+    loop {
+        let Ok(n) = stream.read(&mut buf) else { return };
+        if n == 0 {
+            return;
+        }
+        got.extend_from_slice(&buf[..n]);
+        let text = String::from_utf8_lossy(&got);
+        if let Some(end) = text.find("\r\n\r\n") {
+            let len = text[..end]
+                .lines()
+                .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok()))
+                .unwrap_or(0);
+            if got.len() >= end + 4 + len {
+                break;
+            }
+        }
+    }
+    if String::from_utf8_lossy(&got).contains("q=slow") {
+        std::thread::sleep(Duration::from_millis(1000));
+    }
+    let _ = write!(
+        stream,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+        FAKE_GOOGLE_REPLY.len(),
+        FAKE_GOOGLE_REPLY
+    );
+}
+
+fn fake_google() -> &'static str {
+    static URL: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    URL.get_or_init(|| {
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/translate_a/single", listener.local_addr().unwrap());
+        std::thread::spawn(move || {
+            for stream in listener.incoming().flatten() {
+                std::thread::spawn(move || handle_fake_google(stream));
+            }
+        });
+        url
+    })
+}
+
 fn prepare() -> tempfile::TempDir {
     let dir = tempfile::tempdir().unwrap();
     let conf = dir.path().join("config/pock");
     std::fs::create_dir_all(&conf).unwrap();
-    std::fs::write(conf.join("config.toml"), "[languages]\nprimary = \"ar\"\nsecondary = \"en\"\n[engines]\norder = [\"google\"]\n[theme]\npywal = false\n").unwrap();
+    let config = format!(
+        "[languages]\nprimary = \"ar\"\nsecondary = \"en\"\n[engines]\norder = [\"google\"]\ngoogle_url = \"{}\"\n[theme]\npywal = false\n",
+        fake_google()
+    );
+    std::fs::write(conf.join("config.toml"), config).unwrap();
     dir
 }
 
@@ -363,12 +415,12 @@ fn click_outside_closes() {
 fn second_popup_replaces_first() {
     let d = Daemon::start();
     xdotool(&["mousemove", "300", "300"]);
-    assert!(d.run(&["popup", "--text", "one"]).status.success());
+    assert!(d.run(&["popup", "--text", "slow"]).status.success());
     assert!(d.run(&["popup", "--text", "two"]).status.success());
     assert_eq!(viewable_pock_windows(), 1);
     assert!(wait_until(8000, || d.history().contains("two")));
     std::thread::sleep(Duration::from_millis(1500));
-    assert!(!d.history().contains("\tone\t"), "late result for the first popup was recorded: {}", d.history());
+    assert!(!d.history().contains("\tslow\t"), "late result for the first popup was recorded: {}", d.history());
     xdotool(&["key", "Escape"]);
 }
 

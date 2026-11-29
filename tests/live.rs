@@ -10,7 +10,7 @@ fn has_arabic(s: &str) -> bool {
 #[test]
 #[ignore]
 fn live_google_en_ar() {
-    let t = Google::new(Duration::from_secs(4))
+    let t = Google::new(Duration::from_secs(4), None)
         .translate(&Request { text: "good morning", source: None, target: "ar" })
         .unwrap();
     assert!(has_arabic(&t.text), "{t:?}");
@@ -21,7 +21,7 @@ fn live_google_en_ar() {
 #[ignore]
 fn live_google_long_text_is_chunked() {
     let text = "This is a sentence about the weather today. ".repeat(150);
-    let t = Google::new(Duration::from_secs(8))
+    let t = Google::new(Duration::from_secs(8), None)
         .translate(&Request { text: &text, source: None, target: "ar" })
         .unwrap();
     assert!(has_arabic(&t.text));

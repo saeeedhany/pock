@@ -116,6 +116,7 @@ pub struct Engines {
     pub order: Vec<String>,
     pub timeout_ms: u64,
     pub mymemory_email: Option<String>,
+    pub google_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -181,6 +182,7 @@ struct RawEngines {
     order: Option<Vec<String>>,
     timeout_ms: Option<u64>,
     mymemory_email: Option<String>,
+    google_url: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -201,6 +203,7 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
             order: ENGINE_NAMES.iter().map(|s| s.to_string()).collect(),
             timeout_ms: 4000,
             mymemory_email: None,
+            google_url: None,
         },
         history: HistoryConfig { enabled: true },
         popup: PopupConfig {
@@ -265,6 +268,12 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
             config.engines.timeout_ms = t;
         }
         config.engines.mymemory_email = e.mymemory_email.filter(|s| !s.trim().is_empty());
+        if let Some(url) = e.google_url.filter(|s| !s.trim().is_empty()) {
+            if !(url.starts_with("http://") || url.starts_with("https://")) {
+                return Err(ConfigError::Invalid(format!("engines.google_url must start with http:// or https:// (got \"{url}\")")));
+            }
+            config.engines.google_url = Some(url);
+        }
     }
 
     if let Some(h) = raw.history
@@ -380,6 +389,14 @@ mod tests {
         assert_eq!(defaults(None).keys.pin, "space");
         let c = parse("[keys]\npin = \"p\"\n", None).unwrap();
         assert_eq!(c.keys.pin, "p");
+    }
+
+    #[test]
+    fn google_url_parses_and_defaults_to_none() {
+        assert_eq!(defaults(None).engines.google_url, None);
+        let c = parse("[engines]\ngoogle_url = \"http://127.0.0.1:8080/translate_a/single\"\n", None).unwrap();
+        assert_eq!(c.engines.google_url.as_deref(), Some("http://127.0.0.1:8080/translate_a/single"));
+        assert!(parse("[engines]\ngoogle_url = \"ftp://x\"\n", None).is_err());
     }
 
     #[test]

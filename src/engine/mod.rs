@@ -69,7 +69,7 @@ pub fn build_chain(engines: &crate::config::Engines, only: Option<&str>) -> Resu
     let mut list: Vec<Box<dyn Engine>> = Vec::new();
     for name in names {
         match name {
-            "google" => list.push(Box::new(google::Google::new(timeout))),
+            "google" => list.push(Box::new(google::Google::new(timeout, engines.google_url.clone()))),
             "mymemory" => list.push(Box::new(mymemory::MyMemory::new(timeout, engines.mymemory_email.clone()))),
             other => {
                 return Err(crate::config::ConfigError::Invalid(format!(
