@@ -212,11 +212,14 @@ impl Daemon {
             }
             let ev = self.conn.wait_for_event()?;
             self.handle_event(ev)?;
-            while let Some(ev) = self.pending.pop_front() {
-                self.handle_event(ev)?;
-            }
-            while let Some(ev) = self.conn.poll_for_event()? {
-                self.handle_event(ev)?;
+            loop {
+                if let Some(ev) = self.pending.pop_front() {
+                    self.handle_event(ev)?;
+                } else if let Some(ev) = self.conn.poll_for_event()? {
+                    self.handle_event(ev)?;
+                } else {
+                    break;
+                }
             }
             if std::mem::take(&mut self.pointer_moved)
                 && let Err(e) = self.track()
