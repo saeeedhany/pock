@@ -24,7 +24,7 @@ spawn() {
 }
 
 demo_env() {
-  env HOME="$DEMO_HOME" XDG_CONFIG_HOME="$DEMO_HOME/.config" XDG_DATA_HOME="$DEMO_HOME/.local/share" \
+  env TZ=UTC HOME="$DEMO_HOME" XDG_CONFIG_HOME="$DEMO_HOME/.config" XDG_DATA_HOME="$DEMO_HOME/.local/share" \
     XDG_STATE_HOME="$DEMO_HOME/.local/state" XDG_CACHE_HOME="$DEMO_HOME/.cache" XDG_RUNTIME_DIR="$DEMO" \
     PATH="$(dirname "$POCK_BIN"):$PATH" DISPLAY=:77 "$@"
 }
@@ -37,6 +37,7 @@ apply_theme() {
     printf 'dwm.normbgcolor: %s\ndwm.selbgcolor: %s\n' "$(theme_value "$t" bg)" "$(theme_value "$t" bg)"
     printf 'dwm.normbordercolor: %s\ndwm.selbordercolor: %s\n' "$(theme_value "$t" line)" "$(theme_value "$t" line2)"
     printf 'dwm.normfgcolor: %s\ndwm.selfgcolor: %s\n' "$(theme_value "$t" fg1)" "$(theme_value "$t" fg)"
+    printf 'st.font: 0xProto Nerd Font:size=%s\n' "${ST_SIZE:-18}"
     printf 'st.background: %s\nst.foreground: %s\nst.cursorColor: %s\n' "$(theme_value "$t" bg)" "$(theme_value "$t" fg)" "$(theme_value "$t" cursor)"
     for i in $(seq 0 15); do printf 'st.color%d: %s\n' "$i" "$(theme_value "$t" "color$i")"; done
     printf 'pock.background: %s\npock.foreground: %s\npock.dim: %s\n' "$(theme_value "$t" bg)" "$(theme_value "$t" fg)" "$(theme_value "$t" fg1)"
@@ -74,6 +75,8 @@ ocr = "super+shift+a"
 
 [popup]
 max_height_ratio = 0.5
+font_size = 17
+width = 500
 
 [theme]
 pywal = false
@@ -102,7 +105,7 @@ desktop_up() {
   wait_for 100 xdpyinfo
   apply_theme black
   status "$STATUS_TEXT"
-  spawn picom --config "$REC_DIR/picom.conf"
+  [[ "${PICOM:-1}" == 1 ]] && spawn picom --config "$REC_DIR/picom.conf"
   spawn dwm
   sleep 0.3
   status "$STATUS_TEXT"

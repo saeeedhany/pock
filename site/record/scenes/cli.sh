@@ -7,10 +7,10 @@ pause 1500
 typed 'echo "see you tomorrow" | pock translate'
 tap Return
 pause 1600
-typed "pock translate --json run | head -14"
+typed "pock translate --json run | jq -r '.dictionary[0].entries[].word' | head -5"
 tap Return
 pause 3000
 typed clear
 tap Return
 pause 700
-clip_stop cli 0 24 1280 720
+clip_stop cli 0 0 1120 630

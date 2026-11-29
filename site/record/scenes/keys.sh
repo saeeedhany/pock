@@ -1,9 +1,9 @@
 browser article.html
-xdotool mousemove 1240 880
+xdotool mousemove 420 700
 pause 400
 clip_start keys
 pause 500
-glide 700 610 800
+glide 500 620 800
 clicks 3
 pause 400
 tap super+a
@@ -22,7 +22,7 @@ tap s
 pause 2600
 tap Escape
 pause 300
-glide 1240 880 800
+glide 420 700 800
 click
 pause 600
-clip_stop keys 300 120 1440 810
+clip_stop keys 90 40 1440 810

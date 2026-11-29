@@ -22,7 +22,7 @@ tap Escape
 pause 400
 tap super+shift+a
 pause 600
-glide 1390 531 800
+glide 1240 531 800
 click
 pause 2600
 tap e

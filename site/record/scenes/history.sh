@@ -17,4 +17,4 @@ pause 2600
 typed clear
 tap Return
 pause 700
-clip_stop history 0 24 1280 720
+clip_stop history 0 0 1120 630

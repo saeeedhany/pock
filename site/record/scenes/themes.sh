@@ -1,3 +1,4 @@
+ST_SIZE=20
 text_file notes.txt "The market wakes up before the sun does."
 term 0 24 1920 1056 20 bash --rcfile "$DEMO_HOME/.bashrc" -i -c 'cat notes.txt; exec bash --rcfile "$HOME/.bashrc" -i'
 pause 300
@@ -18,4 +19,4 @@ for t in blue gruvbox white black; do
   tap super+a
   pause 1700
 done
-clip_stop themes 0 24 1280 720
+clip_stop themes 0 0 1120 630
