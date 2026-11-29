@@ -70,7 +70,9 @@ pub enum HistoryError {
     NewerSchema(i64),
 }
 
-const SCHEMA_VERSION: i64 = 1;
+const SCHEMA_VERSION: i64 = 2;
+
+const ADD_ANKI: &str = "ALTER TABLE entries ADD COLUMN anki_sent INTEGER;";
 
 const SCHEMA: &str = "
 CREATE TABLE entries (
@@ -135,7 +137,9 @@ impl Store {
             return Err(HistoryError::NewerSchema(version));
         }
         if version == 0 {
-            conn.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
+            conn.execute_batch(&format!("BEGIN; {SCHEMA} {ADD_ANKI} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
+        } else if version == 1 {
+            conn.execute_batch(&format!("BEGIN; {ADD_ANKI} PRAGMA user_version = {SCHEMA_VERSION}; COMMIT;"))?;
         }
         Ok(Store { conn })
     }
@@ -210,6 +214,17 @@ impl Store {
             .optional()?
             .map(Store::finish)
             .transpose()
+    }
+
+    pub fn pending_anki(&self) -> Result<Vec<Entry>, HistoryError> {
+        let mut stmt = self.conn.prepare(&format!("SELECT {COLUMNS} FROM entries e WHERE starred = 1 AND anki_sent IS NULL ORDER BY first_used, id"))?;
+        let rows = stmt.query_map([], Store::entry)?.collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter().map(Store::finish).collect()
+    }
+
+    pub fn mark_anki_sent(&self, id: i64, now: i64) -> Result<(), HistoryError> {
+        self.conn.execute("UPDATE entries SET anki_sent = ?2 WHERE id = ?1", params![id, now])?;
+        Ok(())
     }
 
     pub fn get(&self, id: i64) -> Result<Option<Entry>, HistoryError> {
@@ -315,6 +330,38 @@ mod tests {
 
     fn store() -> Store {
         Store::open_in_memory().unwrap()
+    }
+
+    #[test]
+    fn pending_anki_lists_starred_unsent() {
+        let s = store();
+        let a = s.record(&tr("run", "يجري", "en", "ar"), Origin::Cli, 10).unwrap();
+        let b = s.record(&tr("walk", "يمشي", "en", "ar"), Origin::Cli, 11).unwrap();
+        s.record(&tr("sit", "يجلس", "en", "ar"), Origin::Cli, 12).unwrap();
+        s.set_starred(a, true).unwrap();
+        s.set_starred(b, true).unwrap();
+        s.mark_anki_sent(a, 20).unwrap();
+        let pending: Vec<i64> = s.pending_anki().unwrap().iter().map(|e| e.id).collect();
+        assert_eq!(pending, vec![b]);
+    }
+
+    #[test]
+    fn version_one_database_upgrades() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("BEGIN; {SCHEMA} PRAGMA user_version = 1; COMMIT;")).unwrap();
+            conn.execute(
+                "INSERT INTO entries (source_text, source_lang, target_lang, translation, engine, extra, source_norm, translation_norm, starred, origin, first_used, last_used) VALUES ('run', 'en', 'ar', 'يجري', 'google', ?1, 'run', 'يجري', 1, 'cli', 1, 1)",
+                params![serde_json::to_string(&tr("run", "يجري", "en", "ar")).unwrap()],
+            )
+            .unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let version: i64 = s.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
+        assert_eq!(version, 2);
+        assert_eq!(s.pending_anki().unwrap().len(), 1);
     }
 
     #[test]
