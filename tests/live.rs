@@ -78,3 +78,11 @@ fn live_cli_mymemory_only() {
     let out = stdout_of(pock_cmd(&d).args(["translate", "--engine", "mymemory", "-t", "ar", "thank you"]));
     assert!(has_arabic(&out), "{out}");
 }
+
+#[test]
+#[ignore]
+fn live_google_tts_returns_mp3() {
+    let bytes = pock::speech::fetch_google("مرحبا بك", "ar", Duration::from_secs(5)).unwrap();
+    assert!(bytes.len() > 1000);
+    assert!(bytes.starts_with(b"ID3") || (bytes[0] == 0xFF && (bytes[1] & 0xE0) == 0xE0));
+}

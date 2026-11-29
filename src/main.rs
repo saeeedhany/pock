@@ -4,7 +4,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use clap::Parser;
 use pock::app::{self, AppError, Ctx, TranslateOpts};
-use pock::cli::{Cli, Command, ExportFormat, HistoryArgs, HistoryCommand, ListArgs, TranslateArgs};
+use pock::cli::{Cli, Command, ExportFormat, HistoryArgs, HistoryCommand, ListArgs, ProviderArg, SpeakArgs, TranslateArgs};
 use pock::config::{self, Config};
 use pock::engine;
 use pock::history::{Query, Store};
@@ -22,6 +22,7 @@ fn main() -> ExitCode {
         Command::History(args) => run_history(args, &mut out),
         Command::Daemon => run_daemon(),
         Command::Popup { text } => run_popup(text),
+        Command::Speak(args) => run_speak(args),
         Command::Reload => run_client(&Request::Reload),
         Command::Quit => run_client(&Request::Quit),
     };
@@ -97,8 +98,12 @@ fn open_store(config: &Config) -> Option<Store> {
 }
 
 fn read_input(args: &TranslateArgs) -> Result<String, AppError> {
-    if !args.text.is_empty() {
-        return Ok(args.text.join(" "));
+    read_words(&args.text)
+}
+
+fn read_words(words: &[String]) -> Result<String, AppError> {
+    if !words.is_empty() {
+        return Ok(words.join(" "));
     }
     let stdin = std::io::stdin();
     if stdin.is_terminal() {
@@ -107,6 +112,28 @@ fn read_input(args: &TranslateArgs) -> Result<String, AppError> {
     let mut buf = Vec::new();
     stdin.lock().take(app::MAX_INPUT_BYTES as u64 + 1).read_to_end(&mut buf)?;
     String::from_utf8(buf).map_err(|_| AppError::Input("input is not valid UTF-8".to_string()))
+}
+
+fn run_speak(args: SpeakArgs) -> Result<(), AppError> {
+    let config = load_config()?;
+    let text = read_words(&args.text)?;
+    let text = text.trim();
+    if text.is_empty() {
+        return Err(AppError::Input("nothing to speak".to_string()));
+    }
+    let lang = match args.lang.as_deref() {
+        Some(l) => app::language_flag(l)?,
+        None => lang::detect(text).unwrap_or_else(|| "en".to_string()),
+    };
+    let provider = match args.provider {
+        Some(ProviderArg::Google) => pock::config::SpeechProvider::Google,
+        Some(ProviderArg::Espeak) => pock::config::SpeechProvider::Espeak,
+        None => config.speech.provider,
+    };
+    let speaker = pock::speech::Speaker::new(provider, Duration::from_millis(config.engines.timeout_ms));
+    speaker.speak(text, &lang).map_err(|e| AppError::Input(e.to_string()))?;
+    speaker.wait();
+    Ok(())
 }
 
 fn run_translate(args: TranslateArgs, out: &mut dyn Write) -> Result<(), AppError> {

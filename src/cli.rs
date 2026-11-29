@@ -18,6 +18,8 @@ pub enum Command {
         #[arg(long, help = "Translate this text instead of the selection")]
         text: Option<String>,
     },
+    #[command(about = "Pronounce text")]
+    Speak(SpeakArgs),
     #[command(about = "Reload the daemon's configuration")]
     Reload,
     #[command(about = "Stop the daemon")]
@@ -111,4 +113,20 @@ pub struct ListArgs {
     pub tsv: bool,
     #[arg(long, group = "format", help = "Print as CSV")]
     pub csv: bool,
+}
+
+#[derive(Debug, Args)]
+pub struct SpeakArgs {
+    #[arg(help = "Text to pronounce (reads stdin when omitted)")]
+    pub text: Vec<String>,
+    #[arg(short = 'l', long = "lang", value_name = "LANG", help = "Language (default: detect)")]
+    pub lang: Option<String>,
+    #[arg(long, value_enum, help = "Speech provider (default: from config)")]
+    pub provider: Option<ProviderArg>,
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum ProviderArg {
+    Google,
+    Espeak,
 }
