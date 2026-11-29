@@ -34,18 +34,14 @@
 
 <main>
 
-<section id="top" class="hero">
-  <h1><span class="sel">translate anything<br>on your screen</span></h1>
-  <div class="popup" aria-hidden="true">
-    <div class="phead"><span>English <span class="dim">&#8594;</span> Arabic</span><span>google</span></div>
-    <div class="psrc">translate anything on your screen</div>
-    <div class="ptext" lang="ar" dir="rtl">ترجم أي شيء على شاشتك</div>
-    <div class="pkeys"><span>Copy y</span><span>Swap s</span><span>Speak p</span><span>Language t</span><span>More a</span></div>
-  </div>
-  <p class="lead">pock is a translator for x11 desktops like dwm, i3 and bspwm. select text in any program, press a key, and the translation appears next to your mouse. english and arabic both ways, and any other language when you ask.</p>
-  <div class="install">
-    <code>cargo install --git https://github.com/saeeedhany/pock</code>
-    <button class="copy" type="button" data-copy="cargo install --git https://github.com/saeeedhany/pock">copy</button>
+<section id="top" class="hero row">
+  <div class="side">
+    <h1><span class="sel">translate anything on your screen</span></h1>
+    <p class="lead">pock is a translator for x11 desktops like dwm, i3 and bspwm. select text in any program, press a key, and the translation appears next to your mouse. english and arabic both ways, and any other language when you ask.</p>
+    <div class="install">
+      <code>cargo install --git https://github.com/<wbr>saeeedhany/pock</code>
+      <button class="copy" type="button" data-copy="cargo install --git https://github.com/saeeedhany/pock">copy</button>
+    </div>
   </div>
   <figure>
     <video controls muted loop playsinline preload="auto" width="1440" height="810" poster="media/hero.webp" aria-label="a sentence is selected in a web page, super and a are pressed, and a popup next to the mouse shows its arabic translation">
@@ -60,16 +56,16 @@
   </figure>
 </section>
 
-<section id="translate">
-  <div class="text">
+<section id="translate" class="row">
+  <div class="side">
     <h2>select and translate</h2>
     <p>highlight a word or a paragraph and press your key. there is nothing to copy and no window to switch to. english turns into arabic, arabic turns into english, and a single word comes with its dictionary.</p>
+    <ul class="keys">
+      <li><kbd>super+a</kbd> translate the selection</li>
+      <li><kbd>a</kbd> full dictionary and examples</li>
+      <li><kbd>t</kbd> pick any other language</li>
+    </ul>
   </div>
-  <ul class="keys">
-    <li><kbd>super+a</kbd> translate the selection</li>
-    <li><kbd>a</kbd> full dictionary and examples</li>
-    <li><kbd>t</kbd> pick any other language</li>
-  </ul>
   <figure>
     <video controls muted loop playsinline preload="none" width="1440" height="810" poster="media/translate.webp" aria-label="the word run is translated with its dictionary entries, then an arabic question is translated to english and then to french through the language picker">
       <source src="media/translate.webm" type="video/webm">
@@ -83,15 +79,15 @@
   </figure>
 </section>
 
-<section id="follow">
-  <div class="text">
+<section id="follow" class="row flip">
+  <div class="side">
     <h2>it follows your mouse</h2>
     <p>the popup sits just below the pointer and moves with it, so it never covers the line you are reading. pin it when you want it to stay, drag it out of the way, and let it follow again.</p>
+    <ul class="keys">
+      <li><kbd>space</kbd> pin or follow again</li>
+      <li><kbd>drag</kbd> move a pinned popup</li>
+    </ul>
   </div>
-  <ul class="keys">
-    <li><kbd>space</kbd> pin or follow again</li>
-    <li><kbd>drag</kbd> move a pinned popup</li>
-  </ul>
   <figure>
     <video controls muted loop playsinline preload="none" width="1440" height="810" poster="media/follow.webp" aria-label="the popup follows the mouse around the page, gets pinned with space, is dragged aside, and follows the mouse again after space">
       <source src="media/follow.webm" type="video/webm">
@@ -105,17 +101,19 @@
   </figure>
 </section>
 
-<section id="ocr">
-  <div class="text">
+<section id="ocr" class="wide">
+  <div class="head">
     <h2>text you cannot select</h2>
-    <p>labels, buttons, menus and text inside pictures. press the screen key and everything freezes, so menus and tooltips stay put. click a line or drag a box around it. pock reads it with tesseract on your own machine, then translates it. press e to change the text, when a word comes out wrong or you want a different one, and it translates again.</p>
+    <div>
+      <p>labels, buttons, menus and text inside pictures. press the screen key and everything freezes, so menus and tooltips stay put. click a line or drag a box around it. pock reads it with tesseract on your own machine, then translates it. press e to change the text, when a word comes out wrong or you want a different one, and it translates again.</p>
+      <ul class="keys">
+        <li><kbd>super+shift+a</kbd> freeze the screen</li>
+        <li><kbd>click</kbd> read one line</li>
+        <li><kbd>drag</kbd> read a box</li>
+        <li><kbd>e</kbd> edit and translate again</li>
+      </ul>
+    </div>
   </div>
-  <ul class="keys">
-    <li><kbd>super+shift+a</kbd> freeze the screen</li>
-    <li><kbd>click</kbd> read one line</li>
-    <li><kbd>drag</kbd> read a box</li>
-    <li><kbd>e</kbd> edit the text and translate again</li>
-  </ul>
   <figure>
     <video controls muted loop playsinline preload="none" width="1600" height="900" poster="media/ocr.webp" aria-label="the screen freezes and dims, a settings label is clicked and translated, a box is dragged over an arabic poster heading and translated to english, and a line is edited before translating again">
       <source src="media/ocr.webm" type="video/webm">
@@ -129,22 +127,25 @@
   </figure>
 </section>
 
-<section id="keys">
-  <div class="text">
+<section id="keys" class="row caps-row">
+  <div class="side">
     <h2>keyboard first</h2>
-    <p>every action in the popup has a key, and none of them needs the mouse. the buttons are there too, for when your hand is already on it.</p>
+    <p>every action in the popup has a key, and none of them needs the mouse. <kbd>j</kbd> and <kbd>k</kbd> scroll long text, and the buttons are there too, for when your hand is already on it.</p>
+    <ul class="caps">
+      <li class="cap"><kbd>y</kbd><span>copy</span></li>
+      <li class="cap"><kbd>Y</kbd><span>copy the original</span></li>
+      <li class="cap"><kbd>s</kbd><span>translate it back</span></li>
+      <li class="cap"><kbd>t</kbd><span>another language</span></li>
+      <li class="cap"><kbd>p</kbd><span>hear it</span></li>
+      <li class="cap"><kbd>P</kbd><span>hear the original</span></li>
+      <li class="cap"><kbd>a</kbd><span>dictionary</span></li>
+      <li class="cap"><kbd>f</kbd><span>star, to anki</span></li>
+      <li class="cap"><kbd>e</kbd><span>edit the text</span></li>
+      <li class="cap"><kbd>r</kbd><span>retry or refresh</span></li>
+      <li class="cap"><kbd>space</kbd><span>pin</span></li>
+      <li class="cap"><kbd>esc</kbd><span>close</span></li>
+    </ul>
   </div>
-  <ul class="keys grid">
-    <li><kbd>y</kbd> copy the translation</li>
-    <li><kbd>Y</kbd> copy the original</li>
-    <li><kbd>s</kbd> translate it back</li>
-    <li><kbd>p</kbd> hear the translation</li>
-    <li><kbd>P</kbd> hear the original</li>
-    <li><kbd>j</kbd> <kbd>k</kbd> scroll long text</li>
-    <li><kbd>r</kbd> retry, or ask again</li>
-    <li><kbd>f</kbd> star it, and send it to anki</li>
-    <li><kbd>escape</kbd> close</li>
-  </ul>
   <figure>
     <video controls muted loop playsinline preload="none" width="1440" height="810" poster="media/keys.webp" aria-label="a long paragraph is translated, scrolled with j and k, copied with y, and translated back to english with s">
       <source src="media/keys.webm" type="video/webm">
@@ -158,44 +159,39 @@
   </figure>
 </section>
 
-<section id="cli">
-  <div class="text">
+<section id="cli" class="wide">
+  <div class="head">
     <h2>in the terminal too</h2>
-    <p>pock is also a command line translator for pipes and scripts. when one engine fails it falls back to the next, and <code>--json</code> hands you everything: the dictionary, alternatives, examples and transliteration.</p>
+    <p>pock is also a command line translator for pipes and scripts. when one engine fails it falls back to the next, and <code>--json</code> hands you everything. every translation goes into a history on your machine: search it, star the ones worth keeping for anki, or export it as csv, tsv or json.</p>
   </div>
-  <figure>
-    <video controls muted loop playsinline preload="none" width="1120" height="630" poster="media/cli.webp" aria-label="a terminal runs pock translate good morning, pipes see you tomorrow into pock translate, and lists dictionary words for run with jq">
-      <source src="media/cli.webm" type="video/webm">
-      <source src="media/cli.mp4" type="video/mp4">
-    </video>
-    <div class="clipkeys">
-      <button class="full" type="button" data-clip="terminal">full screen</button>
-      <button class="toggle" type="button" data-clip="terminal">play</button>
-    </div>
-    <figcaption>arguments, pipes and json.</figcaption>
-  </figure>
+  <div class="pair">
+    <figure>
+      <video controls muted loop playsinline preload="none" width="1120" height="630" poster="media/cli.webp" aria-label="a terminal runs pock translate good morning, pipes see you tomorrow into pock translate, and lists dictionary words for run with jq">
+        <source src="media/cli.webm" type="video/webm">
+        <source src="media/cli.mp4" type="video/mp4">
+      </video>
+      <div class="clipkeys">
+        <button class="full" type="button" data-clip="terminal">full screen</button>
+        <button class="toggle" type="button" data-clip="terminal">play</button>
+      </div>
+      <figcaption>arguments, pipes and json.</figcaption>
+    </figure>
+    <figure id="history">
+      <video controls muted loop playsinline preload="none" width="1120" height="630" poster="media/history.webp" aria-label="a terminal lists the pock history, searches it for morning, and prints it as csv">
+        <source src="media/history.webm" type="video/webm">
+        <source src="media/history.mp4" type="video/mp4">
+      </video>
+      <div class="clipkeys">
+        <button class="full" type="button" data-clip="history">full screen</button>
+        <button class="toggle" type="button" data-clip="history">play</button>
+      </div>
+      <figcaption>list, search, export.</figcaption>
+    </figure>
+  </div>
 </section>
 
-<section id="history">
-  <div class="text">
-    <h2>it remembers</h2>
-    <p>every translation goes into a history on your machine. search it, star the ones worth keeping and they become anki flashcards, or export it as csv, tsv or json.</p>
-  </div>
-  <figure>
-    <video controls muted loop playsinline preload="none" width="1120" height="630" poster="media/history.webp" aria-label="a terminal lists the pock history, searches it for morning, and prints it as csv">
-      <source src="media/history.webm" type="video/webm">
-      <source src="media/history.mp4" type="video/mp4">
-    </video>
-    <div class="clipkeys">
-      <button class="full" type="button" data-clip="history">full screen</button>
-      <button class="toggle" type="button" data-clip="history">play</button>
-    </div>
-    <figcaption>list, search, export.</figcaption>
-  </figure>
-</section>
-
-<section id="themes">
-  <div class="text">
+<section id="themes" class="wide">
+  <div class="head">
     <h2>fits your desktop</h2>
     <p>pock takes its colours from xresources, the same place dwm and st read theirs, and from pywal if you use it. change your theme and run <code>pock reload</code>; the popup follows.</p>
   </div>
@@ -212,50 +208,53 @@
   </figure>
 </section>
 
-<section id="install">
-  <div class="text">
+<section id="install" class="columns">
+  <div class="side">
     <h2>install</h2>
     <p>pock needs rust to build and an x11 session to show the popup. the command line works anywhere.</p>
+    <ol class="steps">
+      <li>
+        <p>build and install it</p>
+        <pre><code>cargo install --git https://github.com/saeeedhany/pock</code></pre>
+      </li>
+      <li>
+        <p>for text on screen, add tesseract with english and arabic</p>
+        <pre><code>sudo pacman -S tesseract tesseract-data-eng tesseract-data-ara</code></pre>
+      </li>
+      <li><p>bind two keys, with sxhkd or in dwm</p></li>
+      <li><p>tell pock your languages, and turn on anki if you use it</p></li>
+    </ol>
+    <p class="note">the first <code>pock popup</code> starts the daemon. every setting is in the <a href="https://github.com/saeeedhany/pock#readme">readme</a>.</p>
   </div>
-  <ol class="steps">
-    <li>
-      <p>build and install it</p>
-      <pre><code>cargo install --git https://github.com/saeeedhany/pock</code></pre>
-    </li>
-    <li>
-      <p>for text on screen, add tesseract with english and arabic</p>
-      <pre><code>sudo pacman -S tesseract tesseract-data-eng tesseract-data-ara</code></pre>
-    </li>
-    <li>
-      <p>bind two keys, here with sxhkd</p>
-      <pre><code>super + a
+  <div class="config">
+    <p class="label">~/.config/sxhkd/sxhkdrc</p>
+    <pre><code>super + a
     pock popup
 
 super + shift + a
     pock ocr</code></pre>
-      <p class="note">or in dwm's <code>config.h</code></p>
-      <pre><code>{ MODKEY,           XK_a, spawn, SHCMD("pock popup") },
+    <p class="label">or dwm's config.h</p>
+    <pre><code>{ MODKEY,           XK_a, spawn, SHCMD("pock popup") },
 { MODKEY|ShiftMask, XK_a, spawn, SHCMD("pock ocr") },</code></pre>
-    </li>
-    <li>
-      <p>tell pock your languages in <code>~/.config/pock/config.toml</code></p>
-      <pre><code>[languages]
+    <p class="label">~/.config/pock/config.toml</p>
+    <pre><code>[languages]
 primary = "ar"
 secondary = "en"
 
 [keys]
 popup = "super+a"
-ocr = "super+shift+a"</code></pre>
-    </li>
-  </ol>
-  <p>the first <code>pock popup</code> starts the daemon. every setting is in the <a href="https://github.com/saeeedhany/pock#readme">readme</a>.</p>
+ocr = "super+shift+a"
+
+[anki]
+enabled = true</code></pre>
+  </div>
 </section>
 
 </main>
 
 <footer>
   <p>text goes only to the engine that translates it. reading the screen, the history and everything else stay on your machine.</p>
-  <p><a href="https://github.com/saeeedhany/pock">source on github</a>, mit license.</p>
+  <p><a href="https://github.com/saeeedhany/pock">source on github</a>, mit license. built by <a href="https://saeed.cool">saeed</a>.</p>
 </footer>
 
 </body>
