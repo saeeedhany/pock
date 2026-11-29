@@ -644,3 +644,163 @@ fn escape_during_drag_leaves_next_popup_following() {
     xdotool(&["mousemove", "620", "340"]);
     assert!(wait_until(500, || pock_geometry() == Some((632, 352))), "{:?}", pock_geometry());
 }
+
+fn coloured_window(conn: &RustConnection, screen: usize, x: i16, y: i16, w: u16, h: u16, rgb: u32) -> Window {
+    let root = conn.setup().roots[screen].root;
+    let id = conn.generate_id().unwrap();
+    let aux = CreateWindowAux::new().override_redirect(1).background_pixel(rgb);
+    conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT, id, root, x, y, w, h, 0, WindowClass::INPUT_OUTPUT, x11rb::COPY_FROM_PARENT, &aux).unwrap();
+    conn.map_window(id).unwrap();
+    conn.sync().unwrap();
+    std::thread::sleep(Duration::from_millis(50));
+    id
+}
+
+fn pixel(c: &x11::overlay::Capture, x: u32, y: u32) -> [u8; 3] {
+    let i = y as usize * c.stride + x as usize * 4;
+    [c.data[i], c.data[i + 1], c.data[i + 2]]
+}
+
+fn can_grab(conn: &RustConnection, root: Window) -> (bool, bool) {
+    let p = conn
+        .grab_pointer(false, root, EventMask::BUTTON_PRESS, GrabMode::ASYNC, GrabMode::ASYNC, x11rb::NONE, x11rb::NONE, x11rb::CURRENT_TIME)
+        .unwrap()
+        .reply()
+        .unwrap()
+        .status
+        == GrabStatus::SUCCESS;
+    let k = conn.grab_keyboard(false, root, x11rb::CURRENT_TIME, GrabMode::ASYNC, GrabMode::ASYNC).unwrap().reply().unwrap().status == GrabStatus::SUCCESS;
+    conn.ungrab_pointer(x11rb::CURRENT_TIME).unwrap();
+    conn.ungrab_keyboard(x11rb::CURRENT_TIME).unwrap();
+    conn.sync().unwrap();
+    (p, k)
+}
+
+const ACCENT: pock::theme::Color = pock::theme::Color { r: 0xc2, g: 0xa4, b: 0x6a, a: 255 };
+
+#[test]
+#[ignore]
+fn capture_reads_drawn_pixels() {
+    let (conn, screen) = connect();
+    let win = coloured_window(&conn, screen, 50, 50, 100, 100, 0xff0000);
+    let root = conn.setup().roots[screen].root;
+    let c = x11::overlay::capture_root(&conn, root).unwrap();
+    let s = &conn.setup().roots[screen];
+    assert_eq!((c.width, c.height), (s.width_in_pixels as u32, s.height_in_pixels as u32));
+    assert_eq!(pixel(&c, 100, 100), [0, 0, 255]);
+    conn.destroy_window(win).unwrap();
+    conn.sync().unwrap();
+}
+
+#[test]
+#[ignore]
+fn overlay_covers_root_and_releases_grabs() {
+    let (conn, screen) = connect();
+    let (other, _) = connect();
+    let root = conn.setup().roots[screen].root;
+    let s = conn.setup().roots[screen].clone();
+    let capture = x11::overlay::capture_root(&conn, root).unwrap();
+    let overlay = x11::overlay::Overlay::open(&conn, screen, &capture, ACCENT).unwrap();
+    let geo = conn.get_geometry(overlay.id).unwrap().reply().unwrap();
+    let attrs = conn.get_window_attributes(overlay.id).unwrap().reply().unwrap();
+    assert_eq!((geo.x, geo.y, geo.width, geo.height), (0, 0, s.width_in_pixels, s.height_in_pixels));
+    assert!(attrs.override_redirect);
+    assert_eq!(attrs.map_state, MapState::VIEWABLE);
+    assert_eq!(can_grab(&other, root), (false, false));
+    overlay.close(&conn).unwrap();
+    assert_eq!(can_grab(&other, root), (true, true));
+    assert_eq!(viewable_override_windows(&conn, root, s.width_in_pixels, s.height_in_pixels), 0);
+}
+
+#[test]
+#[ignore]
+fn overlay_box_shows_bright_capture_inside() {
+    let (conn, screen) = connect();
+    let win = coloured_window(&conn, screen, 200, 200, 100, 100, 0xc86428);
+    let root = conn.setup().roots[screen].root;
+    let capture = x11::overlay::capture_root(&conn, root).unwrap();
+    let mut overlay = x11::overlay::Overlay::open(&conn, screen, &capture, ACCENT).unwrap();
+    conn.sync().unwrap();
+    let dimmed = x11::overlay::capture_root(&conn, root).unwrap();
+    assert_eq!(pixel(&dimmed, 250, 250), [30, 75, 150]);
+    overlay.show_box(&conn, Some(pock::ocr::Region { x: 220, y: 220, w: 60, h: 60 })).unwrap();
+    conn.sync().unwrap();
+    let boxed = x11::overlay::capture_root(&conn, root).unwrap();
+    assert_eq!(pixel(&boxed, 250, 250), [0x28, 0x64, 0xc8]);
+    assert_eq!(pixel(&boxed, 220, 250), [0x6a, 0xa4, 0xc2]);
+    assert_eq!(pixel(&boxed, 210, 250), [30, 75, 150]);
+    overlay.show_box(&conn, Some(pock::ocr::Region { x: 240, y: 240, w: 20, h: 20 })).unwrap();
+    conn.sync().unwrap();
+    let moved = x11::overlay::capture_root(&conn, root).unwrap();
+    assert_eq!(pixel(&moved, 225, 225), [30, 75, 150]);
+    assert_eq!(pixel(&moved, 220, 250), [30, 75, 150]);
+    overlay.show_box(&conn, None).unwrap();
+    conn.sync().unwrap();
+    let cleared = x11::overlay::capture_root(&conn, root).unwrap();
+    assert_eq!(pixel(&cleared, 250, 250), [30, 75, 150]);
+    overlay.close(&conn).unwrap();
+    conn.destroy_window(win).unwrap();
+    conn.sync().unwrap();
+}
+
+fn viewable_override_windows(conn: &RustConnection, root: Window, w: u16, h: u16) -> usize {
+    let tree = conn.query_tree(root).unwrap().reply().unwrap();
+    tree.children
+        .iter()
+        .filter(|&&c| {
+            let a = conn.get_window_attributes(c).unwrap().reply().unwrap();
+            let g = conn.get_geometry(c).unwrap().reply().unwrap();
+            a.override_redirect && a.map_state == MapState::VIEWABLE && (g.width, g.height) == (w, h)
+        })
+        .count()
+}
+
+#[test]
+#[ignore]
+fn overlay_open_fails_cleanly_when_mouse_is_held() {
+    let (conn, screen) = connect();
+    let (other, _) = connect();
+    let (third, _) = connect();
+    let root = conn.setup().roots[screen].root;
+    let s = conn.setup().roots[screen].clone();
+    let held = other
+        .grab_pointer(false, root, EventMask::BUTTON_PRESS, GrabMode::ASYNC, GrabMode::ASYNC, x11rb::NONE, x11rb::NONE, x11rb::CURRENT_TIME)
+        .unwrap()
+        .reply()
+        .unwrap();
+    assert_eq!(held.status, GrabStatus::SUCCESS);
+    let capture = x11::overlay::capture_root(&conn, root).unwrap();
+    let err = x11::overlay::Overlay::open(&conn, screen, &capture, ACCENT).err().expect("open must fail");
+    assert!(err.to_string().contains("mouse"), "{err}");
+    conn.sync().unwrap();
+    assert_eq!(viewable_override_windows(&conn, root, s.width_in_pixels, s.height_in_pixels), 0);
+    other.ungrab_pointer(x11rb::CURRENT_TIME).unwrap();
+    other.sync().unwrap();
+    assert_eq!(can_grab(&third, root), (true, true));
+}
+
+#[test]
+#[ignore]
+fn large_image_uploads_in_bands() {
+    let (conn, screen) = connect();
+    let s = conn.setup().roots[screen].clone();
+    let (w, h) = (4480u16, 1440u16);
+    let pm = conn.generate_id().unwrap();
+    conn.create_pixmap(s.root_depth, pm, s.root, w, h).unwrap();
+    let gc = conn.generate_id().unwrap();
+    conn.create_gc(gc, pm, &CreateGCAux::new()).unwrap();
+    let mut data = vec![0u8; w as usize * h as usize * 4];
+    for (i, px) in data.chunks_mut(4).enumerate() {
+        let (x, y) = (i % w as usize, i / w as usize);
+        px.copy_from_slice(&[(x % 251) as u8, (y % 241) as u8, 7, 0]);
+    }
+    let start = Instant::now();
+    x11::put_image_bands(&conn, pm, gc, s.root_depth, w, h, &data).unwrap();
+    conn.sync().unwrap();
+    eprintln!("upload {w}x{h}: {:?}", start.elapsed());
+    let r = conn.get_image(ImageFormat::Z_PIXMAP, pm, 4000, 1400, 1, 1, !0).unwrap().reply().unwrap();
+    assert_eq!(&r.data[..3], &[(4000 % 251) as u8, (1400 % 241) as u8, 7]);
+    conn.free_pixmap(pm).unwrap();
+    conn.free_gc(gc).unwrap();
+    conn.sync().unwrap();
+}

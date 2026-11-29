@@ -107,18 +107,7 @@ impl PopupWindow {
     }
 
     pub fn present(&self, conn: &impl Connection, bgra: &[u8], w: u16, h: u16) -> Result<(), X11Error> {
-        let row = w as usize * 4;
-        if row == 0 || bgra.len() < row * h as usize {
-            return Err(X11Error::Other("image size does not match the window".to_string()));
-        }
-        let budget = conn.maximum_request_bytes().saturating_sub(64).max(row);
-        let rows_per = (budget / row).max(1);
-        let mut y = 0usize;
-        while y < h as usize {
-            let n = rows_per.min(h as usize - y);
-            conn.put_image(ImageFormat::Z_PIXMAP, self.id, self.gc, w, n as u16, 0, y as i16, 0, self.depth, &bgra[y * row..(y + n) * row])?;
-            y += n;
-        }
+        put_image_bands(conn, self.id, self.gc, self.depth, w, h, bgra)?;
         conn.flush()?;
         Ok(())
     }
@@ -139,6 +128,22 @@ impl PopupWindow {
     pub fn is_visible(&self) -> bool {
         self.visible
     }
+}
+
+pub fn put_image_bands(conn: &impl Connection, drawable: u32, gc: u32, depth: u8, w: u16, h: u16, data: &[u8]) -> Result<(), X11Error> {
+    let row = w as usize * 4;
+    if row == 0 || data.len() < row * h as usize {
+        return Err(X11Error::Other("image size does not match the window".to_string()));
+    }
+    let budget = conn.maximum_request_bytes().saturating_sub(64).max(row);
+    let rows_per = (budget / row).max(1);
+    let mut y = 0usize;
+    while y < h as usize {
+        let n = rows_per.min(h as usize - y);
+        conn.put_image(ImageFormat::Z_PIXMAP, drawable, gc, w, n as u16, 0, y as i16, 0, depth, &data[y * row..(y + n) * row])?;
+        y += n;
+    }
+    Ok(())
 }
 
 pub fn grab_keyboard(conn: &impl Connection, window: Window, attempts: u32) -> Result<bool, X11Error> {
