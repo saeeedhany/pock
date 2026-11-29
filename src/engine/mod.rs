@@ -1,6 +1,7 @@
 pub mod chain;
 pub mod chunk;
 pub mod google;
+pub mod mymemory;
 
 use crate::model::Translation;
 

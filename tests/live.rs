@@ -27,3 +27,13 @@ fn live_google_long_text_is_chunked() {
     assert!(has_arabic(&t.text));
     assert!(t.text.len() > 4000);
 }
+
+#[test]
+#[ignore]
+fn live_mymemory_en_ar() {
+    let t = pock::engine::mymemory::MyMemory::new(Duration::from_secs(6), None)
+        .translate(&Request { text: "thank you very much", source: None, target: "ar" })
+        .unwrap();
+    assert!(has_arabic(&t.text), "{t:?}");
+    assert_eq!(t.source_lang, "en");
+}
