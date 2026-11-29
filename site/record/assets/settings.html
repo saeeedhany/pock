@@ -1,0 +1,19 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><style>
+  html, body { margin: 0; background: #1d1f1f; }
+  body { width: 720px; height: 380px; font: 22px "Noto Sans", sans-serif; color: #c8c5bf; }
+  .title { height: 52px; line-height: 52px; padding: 0 24px; background: #222424; color: #8f8c86; font-size: 19px; border-bottom: 1px solid #3b3e3e; }
+  .row { display: flex; justify-content: space-between; align-items: center; padding: 22px 32px; border-bottom: 1px solid #2a2c2c; }
+  .val { color: #8f8c86; }
+  .switch { width: 56px; height: 30px; border-radius: 15px; background: #c2a46a; position: relative; }
+  .switch::after { content: ""; position: absolute; right: 4px; top: 4px; width: 22px; height: 22px; border-radius: 50%; background: #1d1f1f; }
+  .buttons { display: flex; justify-content: flex-end; gap: 14px; padding: 26px 32px; }
+  .b { padding: 9px 26px; border: 1px solid #484b4b; border-radius: 6px; }
+  .b.p { background: #c2a46a; color: #161717; border-color: #c2a46a; }
+</style></head><body>
+  <div class="title">Display Settings</div>
+  <div class="row"><span>Screen brightness</span><span class="val">80%</span></div>
+  <div class="row"><span>Night light</span><span class="switch"></span></div>
+  <div class="row"><span>Refresh rate</span><span class="val">60 Hz</span></div>
+  <div class="buttons"><span class="b">Cancel</span><span class="b p">Apply changes</span></div>
+</body></html>

@@ -72,6 +72,9 @@ google_url = "http://127.0.0.1:$ENGINE_PORT/translate_a/single"
 popup = "super+a"
 ocr = "super+shift+a"
 
+[popup]
+max_height_ratio = 0.5
+
 [theme]
 pywal = false
 CONF
@@ -108,6 +111,9 @@ desktop_up() {
   spawn python3 "$REC_DIR/engine.py" --port "$ENGINE_PORT" --replies "$REC_DIR/replies" "${record[@]}"
   spawn demo_env "$POCK_BIN" daemon
   wait_for 100 demo_env "$POCK_BIN" reload
+  printf 'super + a\n    pock popup\n\nsuper + shift + a\n    pock ocr\n' >"$DEMO/sxhkdrc"
+  spawn demo_env sxhkd -c "$DEMO/sxhkdrc"
+  sleep 0.3
   xdotool mousemove $((W / 2)) $((H / 2))
   sleep 0.5
 }
@@ -156,6 +162,9 @@ typed() { xdotool type --delay 55 "$1"; }
 press() { xdotool mousedown 1; }
 release() { xdotool mouseup 1; }
 click() { xdotool click "${1:-1}"; }
+clicks() { xdotool click --repeat "$1" --delay 70 1; }
+text_file() { printf '%s\n' "$2" >"$DEMO_HOME/$1"; }
+prefill() { demo_env "$POCK_BIN" translate "$@" >/dev/null; }
 
 term() {
   local x=$1 y=$2 w=$3 h=$4 size=${5:-15}
@@ -187,3 +196,19 @@ clip_stop() {
   ffmpeg -loglevel error -y -i "$DEMO/$name.mkv" -vf "$crop" -frames:v 1 -c:v libwebp -quality 82 "$out/$name.webp"
   mv "$out/$name.webm" "$out/$name.mp4" "$out/$name.webp" "$MEDIA_DIR/"
 }
+
+browser() {
+  spawn chromium --app="file://$REC_DIR/assets/$1" --user-data-dir="$DEMO/chromium" --no-first-run \
+    --no-default-browser-check --disable-gpu --disable-features=Translate,TranslateUI --password-store=basic \
+    --force-device-scale-factor=1 --hide-scrollbars
+  wait_for 200 xdotool search --onlyvisible --class chromium
+  sleep 1.5
+}
+
+viewer() {
+  spawn feh --borderless --image-bg "#161717" -g 1920x1056+0+24 "$REC_DIR/assets/$1"
+  wait_for 100 xdotool search --onlyvisible --class feh
+  sleep 0.5
+}
+
+snap() { ffmpeg -loglevel error -y -f x11grab -video_size "${W}x${H}" -draw_mouse 1 -i :77 -frames:v 1 -update 1 "$1"; }
