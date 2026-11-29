@@ -23,7 +23,7 @@ use crate::route;
 use crate::speech::Speaker;
 use crate::theme::{self, Theme};
 use crate::x11::overlay::{self, Capture, Gesture, Overlay};
-use crate::x11::{self, Atoms, Bindings, Clipboard, KeyIntent, Keymap, Monitor, PopupWindow, Which, X11Error};
+use crate::x11::{self, Atoms, Bindings, Clipboard, KeyIntent, Keymap, Monitor, PopupWindow, TypingKey, Which, X11Error};
 
 const SELECTION_TIMEOUT: Duration = Duration::from_millis(300);
 const GRAB_ATTEMPTS: u32 = 40;
@@ -34,7 +34,6 @@ const KEY_KP_ENTER: u32 = 0xff8d;
 const KEY_BACKSPACE: u32 = 0xff08;
 const KEY_UP: u32 = 0xff52;
 const KEY_DOWN: u32 = 0xff54;
-const KEY_U: u32 = 0x75;
 const CANCELLED: &str = "cancelled";
 const MIN_BOX_HEIGHT: u32 = 10;
 
@@ -643,9 +642,13 @@ impl Daemon {
                 let sym = self.keymap.keysym(k.detail, shift, 0);
                 let (picking, editing) = self.controller.popup().map_or((false, false), |p| (p.picker.is_some(), p.edit.is_some()));
                 let typing = |c: &mut Controller, input: PickerInput| if editing { c.edit_input(input) } else { c.picker_input(input) };
-                if (picking || editing) && mods & x11::MOD_CONTROL != 0 && (sym | 0x20) == KEY_U {
-                    let effects = typing(&mut self.controller, PickerInput::Clear);
-                    self.run(effects);
+                if (picking || editing)
+                    && let Some(chord) = x11::typing_chord(sym, mods)
+                {
+                    if let TypingKey::Input(input) = chord {
+                        let effects = typing(&mut self.controller, input);
+                        self.run(effects);
+                    }
                     return Ok(());
                 }
                 match x11::classify(sym, mods, self.settings.bindings.popup_chord(), self.settings.bindings.ocr_chord()) {

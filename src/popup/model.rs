@@ -68,6 +68,7 @@ pub enum PickerInput {
     Enter,
     Cancel,
     Clear,
+    DeleteWord,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -94,6 +95,11 @@ pub enum Effect {
     Speak { text: String, lang: String },
     Close,
     Redraw,
+}
+
+fn delete_word(s: &mut String) {
+    let kept = s.trim_end().trim_end_matches(|c: char| !c.is_whitespace()).len();
+    s.truncate(kept);
 }
 
 #[derive(Debug, Default)]
@@ -180,6 +186,7 @@ impl Controller {
                 line.pop();
             }
             PickerInput::Clear => line.clear(),
+            PickerInput::DeleteWord => delete_word(line),
             PickerInput::Cancel => p.edit = None,
             PickerInput::Up | PickerInput::Down => return Vec::new(),
             PickerInput::Enter => {
@@ -331,6 +338,10 @@ impl Controller {
             }
             PickerInput::Clear => {
                 picker.query.clear();
+                picker.selected = 0;
+            }
+            PickerInput::DeleteWord => {
+                delete_word(&mut picker.query);
                 picker.selected = 0;
             }
             PickerInput::Up => picker.selected = picker.selected.saturating_sub(1),
@@ -790,5 +801,26 @@ mod tests {
         c.action(Action::PickTarget);
         assert!(c.action(Action::Edit).is_empty());
         assert!(c.edit_input(PickerInput::Char('a')).is_empty());
+    }
+
+    #[test]
+    fn delete_word_in_edit_and_picker() {
+        let mut c = Controller::default();
+        c.open(Some("good morning".into()));
+        c.action(Action::Edit);
+        c.edit_input(PickerInput::Char(' '));
+        assert_eq!(c.edit_input(PickerInput::DeleteWord), vec![Effect::Redraw]);
+        assert_eq!(c.popup().unwrap().edit.as_deref(), Some("good "));
+        c.edit_input(PickerInput::DeleteWord);
+        assert_eq!(c.popup().unwrap().edit.as_deref(), Some(""));
+        c.edit_input(PickerInput::DeleteWord);
+        assert_eq!(c.popup().unwrap().edit.as_deref(), Some(""));
+        let mut c = ready_controller();
+        c.action(Action::PickTarget);
+        for ch in "en fr".chars() {
+            c.picker_input(PickerInput::Char(ch));
+        }
+        c.picker_input(PickerInput::DeleteWord);
+        assert_eq!(c.popup().unwrap().picker.as_ref().unwrap().query, "en ");
     }
 }

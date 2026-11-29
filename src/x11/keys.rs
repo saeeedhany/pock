@@ -5,7 +5,7 @@ use x11rb::protocol::xkb::ConnectionExt as _;
 use x11rb::protocol::xproto::ConnectionExt as _;
 
 use crate::config::KeysConfig;
-use crate::popup::Action;
+use crate::popup::{Action, PickerInput};
 use crate::x11::X11Error;
 
 const NAMED: &[(&str, u32)] = &[
@@ -108,6 +108,23 @@ pub fn keysym_char(keysym: u32) -> Option<char> {
         0x5ac | 0x5bb | 0x5bf | 0x5c1..=0x5da | 0x5e0..=0x5f2 => char::from_u32(keysym + 0x60),
         _ => None,
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TypingKey {
+    Input(PickerInput),
+    Ignore,
+}
+
+pub fn typing_chord(keysym: u32, mods: u16) -> Option<TypingKey> {
+    if mods & MOD_CONTROL == 0 || mods & (MOD_ALT | MOD_SUPER) != 0 {
+        return None;
+    }
+    Some(match lower(keysym) {
+        0x75 => TypingKey::Input(PickerInput::Clear),
+        0x77 | 0xff08 => TypingKey::Input(PickerInput::DeleteWord),
+        _ => TypingKey::Ignore,
+    })
 }
 
 pub fn use_xkb(conn: &impl Connection) -> Result<bool, X11Error> {
@@ -334,6 +351,21 @@ mod tests {
             assert_eq!(classify(sym, MOD_SUPER, popup, ocr), KeyIntent::Plain, "{sym:#x}");
             assert_eq!(classify(sym, MOD_CONTROL | MOD_ALT, popup, ocr), KeyIntent::Plain, "{sym:#x}");
         }
+    }
+
+    #[test]
+    fn ctrl_chords_while_typing() {
+        use crate::popup::PickerInput;
+        assert_eq!(typing_chord(0x75, MOD_CONTROL), Some(TypingKey::Input(PickerInput::Clear)));
+        assert_eq!(typing_chord(0x55, MOD_CONTROL | MOD_SHIFT), Some(TypingKey::Input(PickerInput::Clear)));
+        assert_eq!(typing_chord(0x77, MOD_CONTROL), Some(TypingKey::Input(PickerInput::DeleteWord)));
+        assert_eq!(typing_chord(0xff08, MOD_CONTROL), Some(TypingKey::Input(PickerInput::DeleteWord)));
+        assert_eq!(typing_chord(0x61, MOD_CONTROL), Some(TypingKey::Ignore));
+        assert_eq!(typing_chord(0x61, MOD_CONTROL | MOD_NUMLOCK | MOD_LOCK), Some(TypingKey::Ignore));
+        assert_eq!(typing_chord(0x61, MOD_CONTROL | MOD_ALT), None);
+        assert_eq!(typing_chord(0x61, MOD_CONTROL | MOD_SUPER), None);
+        assert_eq!(typing_chord(0x61, 0), None);
+        assert_eq!(typing_chord(0x61, MOD_SHIFT), None);
     }
 
     #[test]

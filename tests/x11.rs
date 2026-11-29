@@ -1103,3 +1103,19 @@ fn xkb_can_be_enabled() {
     let (conn, _) = connect();
     assert!(x11::use_xkb(&conn).unwrap());
 }
+
+#[test]
+#[ignore]
+fn ctrl_keys_while_editing_keep_the_popup() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "good night"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("good night")));
+    xdotool(&["key", "e", "ctrl+BackSpace", "ctrl+a"]);
+    xdotool(&["type", "morning"]);
+    assert_eq!(viewable_pock_windows(), 1);
+    xdotool(&["key", "Return"]);
+    assert!(wait_until(8000, || d.history().contains("good morning")), "{}", d.history());
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+}
