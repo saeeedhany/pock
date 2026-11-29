@@ -37,3 +37,44 @@ fn live_mymemory_en_ar() {
     assert!(has_arabic(&t.text), "{t:?}");
     assert_eq!(t.source_lang, "en");
 }
+
+fn has_latin(s: &str) -> bool {
+    s.chars().any(|c| c.is_ascii_alphabetic())
+}
+
+fn pock_cmd(d: &tempfile::TempDir) -> assert_cmd::Command {
+    let conf = d.path().join("config/pock");
+    std::fs::create_dir_all(&conf).unwrap();
+    std::fs::write(conf.join("config.toml"), "[languages]\nprimary = \"ar\"\nsecondary = \"en\"\n").unwrap();
+    let mut c = assert_cmd::Command::cargo_bin("pock").unwrap();
+    c.env("XDG_CONFIG_HOME", d.path().join("config")).env("XDG_DATA_HOME", d.path().join("data"));
+    c
+}
+
+fn stdout_of(c: &mut assert_cmd::Command) -> String {
+    String::from_utf8(c.assert().success().get_output().stdout.clone()).unwrap()
+}
+
+#[test]
+#[ignore]
+fn live_cli_english_to_arabic() {
+    let d = tempfile::tempdir().unwrap();
+    let out = stdout_of(pock_cmd(&d).arg("translate").write_stdin("good morning\n"));
+    assert!(has_arabic(&out), "{out}");
+}
+
+#[test]
+#[ignore]
+fn live_cli_arabic_to_english() {
+    let d = tempfile::tempdir().unwrap();
+    let out = stdout_of(pock_cmd(&d).arg("translate").write_stdin("صباح الخير\n"));
+    assert!(has_latin(&out) && !has_arabic(&out), "{out}");
+}
+
+#[test]
+#[ignore]
+fn live_cli_mymemory_only() {
+    let d = tempfile::tempdir().unwrap();
+    let out = stdout_of(pock_cmd(&d).args(["translate", "--engine", "mymemory", "-t", "ar", "thank you"]));
+    assert!(has_arabic(&out), "{out}");
+}
