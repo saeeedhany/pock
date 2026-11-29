@@ -256,6 +256,10 @@ impl Controller {
         vec![Effect::Redraw]
     }
 
+    pub fn dismiss(&mut self) -> Vec<Effect> {
+        if self.popup.take().is_some() { vec![Effect::Close] } else { Vec::new() }
+    }
+
     pub fn scroll_by(&mut self, delta: f32, max: f32) -> Vec<Effect> {
         let Some(p) = self.popup.as_mut() else { return Vec::new() };
         let next = (p.scroll + delta).clamp(0.0, max.max(0.0));
@@ -487,4 +491,14 @@ mod tests {
         }
         assert!(c.picker_input(PickerInput::Enter).is_empty());
     }
+
+    #[test]
+    fn dismiss_closes_even_with_picker() {
+        let mut c = ready_controller();
+        c.action(Action::PickTarget);
+        assert_eq!(c.dismiss(), vec![Effect::Close]);
+        assert!(c.popup().is_none());
+        assert!(c.dismiss().is_empty());
+    }
+
 }

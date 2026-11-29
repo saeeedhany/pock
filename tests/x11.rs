@@ -215,3 +215,185 @@ fn popup_window_maps_where_placed() {
     conn.sync().unwrap();
     assert_eq!(conn.get_window_attributes(w.id).unwrap().reply().unwrap().map_state, MapState::UNMAPPED);
 }
+
+struct Daemon {
+    dir: tempfile::TempDir,
+    child: Option<std::process::Child>,
+}
+
+fn env_cmd(dir: &std::path::Path, program: &str) -> std::process::Command {
+    let mut c = std::process::Command::new(program);
+    c.env("XDG_CONFIG_HOME", dir.join("config"))
+        .env("XDG_DATA_HOME", dir.join("data"))
+        .env("XDG_STATE_HOME", dir.join("state"))
+        .env("XDG_RUNTIME_DIR", dir)
+        .env("HOME", dir);
+    c
+}
+
+fn bin() -> String {
+    assert_cmd::cargo::cargo_bin("pock").display().to_string()
+}
+
+fn prepare() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let conf = dir.path().join("config/pock");
+    std::fs::create_dir_all(&conf).unwrap();
+    std::fs::write(conf.join("config.toml"), "[languages]\nprimary = \"ar\"\nsecondary = \"en\"\n[engines]\norder = [\"google\"]\n[theme]\npywal = false\n").unwrap();
+    dir
+}
+
+fn wait_until(timeout_ms: u64, mut f: impl FnMut() -> bool) -> bool {
+    let start = Instant::now();
+    while start.elapsed() < Duration::from_millis(timeout_ms) {
+        if f() {
+            return true;
+        }
+        std::thread::sleep(Duration::from_millis(20));
+    }
+    f()
+}
+
+impl Daemon {
+    fn start() -> Daemon {
+        let dir = prepare();
+        let child = env_cmd(dir.path(), &bin()).arg("daemon").spawn().unwrap();
+        let d = Daemon { dir, child: Some(child) };
+        assert!(wait_until(5000, || d.run(&["reload"]).status.success()), "daemon did not start");
+        d
+    }
+
+    fn run(&self, args: &[&str]) -> std::process::Output {
+        env_cmd(self.dir.path(), &bin()).args(args).output().unwrap()
+    }
+
+    fn history(&self) -> String {
+        String::from_utf8(self.run(&["history"]).stdout).unwrap()
+    }
+}
+
+impl Drop for Daemon {
+    fn drop(&mut self) {
+        let _ = self.run(&["quit"]);
+        if let Some(mut c) = self.child.take() {
+            if !wait_until(2000, || c.try_wait().ok().flatten().is_some()) {
+                let _ = c.kill();
+            }
+            let _ = c.wait();
+        }
+    }
+}
+
+fn viewable_pock_windows() -> usize {
+    let (conn, screen) = connect();
+    let root = conn.setup().roots[screen].root;
+    let tree = conn.query_tree(root).unwrap().reply().unwrap();
+    tree.children
+        .iter()
+        .filter(|w| {
+            let class = conn.get_property(false, **w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64).unwrap().reply().unwrap();
+            let attrs = conn.get_window_attributes(**w).unwrap().reply().unwrap();
+            class.value.starts_with(b"pock\0") && attrs.map_state == MapState::VIEWABLE
+        })
+        .count()
+}
+
+fn xdotool(args: &[&str]) {
+    assert!(std::process::Command::new("xdotool").args(args).status().unwrap().success());
+}
+
+fn has_arabic(s: &str) -> bool {
+    s.chars().any(|c| ('\u{0600}'..='\u{06FF}').contains(&c))
+}
+
+#[test]
+#[ignore]
+fn daemon_lifecycle() {
+    let mut d = Daemon::start();
+    let sock = d.dir.path().join("pock.sock");
+    assert!(sock.exists());
+    assert!(d.run(&["quit"]).status.success());
+    let mut child = d.child.take().unwrap();
+    assert!(wait_until(2000, || child.try_wait().ok().flatten().is_some()));
+    assert!(child.wait().unwrap().success());
+    assert!(!sock.exists());
+    assert!(!d.run(&["quit"]).status.success());
+}
+
+#[test]
+#[ignore]
+fn popup_shows_and_escape_closes() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    let out = d.run(&["popup", "--text", "good morning"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert_eq!(viewable_pock_windows(), 1);
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+}
+
+#[test]
+#[ignore]
+fn copy_puts_translation_on_clipboard() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "good morning"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("good morning")), "no translation arrived");
+    xdotool(&["key", "y"]);
+    let clip = || String::from_utf8(std::process::Command::new("xclip").args(["-o", "-selection", "clipboard"]).output().unwrap().stdout).unwrap();
+    assert!(wait_until(1000, || has_arabic(&clip())), "clipboard: {}", clip());
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+    assert!(has_arabic(&clip()));
+}
+
+#[test]
+#[ignore]
+fn click_outside_closes() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "400", "400"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    assert_eq!(viewable_pock_windows(), 1);
+    xdotool(&["mousemove", "5", "5", "click", "1"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+}
+
+#[test]
+#[ignore]
+fn second_popup_replaces_first() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "one"]).status.success());
+    assert!(d.run(&["popup", "--text", "two"]).status.success());
+    assert_eq!(viewable_pock_windows(), 1);
+    assert!(wait_until(8000, || d.history().contains("two")));
+    assert!(!d.history().contains("one\t") || d.history().lines().count() <= 2);
+    xdotool(&["key", "Escape"]);
+}
+
+#[test]
+#[ignore]
+fn popup_from_primary_selection() {
+    let d = Daemon::start();
+    let mut xclip = std::process::Command::new("xclip").args(["-selection", "primary"]).stdin(std::process::Stdio::piped()).spawn().unwrap();
+    {
+        use std::io::Write;
+        xclip.stdin.take().unwrap().write_all(b"thank you").unwrap();
+    }
+    xclip.wait().unwrap();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup"]).status.success());
+    assert!(wait_until(8000, || d.history().contains("thank you")), "history: {}", d.history());
+    xdotool(&["key", "Escape"]);
+}
+
+#[test]
+#[ignore]
+fn popup_starts_daemon() {
+    let dir = prepare();
+    let out = env_cmd(dir.path(), &bin()).args(["popup", "--text", "hi"]).output().unwrap();
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(env_cmd(dir.path(), &bin()).arg("reload").status().unwrap().success());
+    xdotool(&["key", "Escape"]);
+    assert!(env_cmd(dir.path(), &bin()).arg("quit").status().unwrap().success());
+}

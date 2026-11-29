@@ -59,11 +59,17 @@ fn home() -> PathBuf {
     std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
 }
 
-pub fn socket_path() -> PathBuf {
-    match std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from) {
-        Some(dir) if dir.is_absolute() => dir.join("pock.sock"),
-        _ => PathBuf::from(format!("/tmp/pock-{}.sock", uid())),
+const MAX_SOCKET_PATH: usize = 100;
+
+pub fn socket_path_in(runtime: Option<PathBuf>, uid: u32) -> PathBuf {
+    match runtime {
+        Some(dir) if dir.is_absolute() && dir.join("pock.sock").as_os_str().len() <= MAX_SOCKET_PATH => dir.join("pock.sock"),
+        _ => PathBuf::from(format!("/tmp/pock-{uid}.sock")),
     }
+}
+
+pub fn socket_path() -> PathBuf {
+    socket_path_in(std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from), uid())
 }
 
 pub fn log_path() -> PathBuf {
@@ -271,4 +277,14 @@ mod tests {
         drop(Server::bind(&p).unwrap());
         assert!(!p.exists());
     }
+
+    #[test]
+    fn long_runtime_dir_falls_back_to_tmp() {
+        let long = PathBuf::from(format!("/{}", "d".repeat(120)));
+        assert_eq!(socket_path_in(Some(long), 1000), PathBuf::from("/tmp/pock-1000.sock"));
+        assert_eq!(socket_path_in(Some(PathBuf::from("/run/user/1000")), 1000), PathBuf::from("/run/user/1000/pock.sock"));
+        assert_eq!(socket_path_in(Some(PathBuf::from("relative")), 7), PathBuf::from("/tmp/pock-7.sock"));
+        assert_eq!(socket_path_in(None, 7), PathBuf::from("/tmp/pock-7.sock"));
+    }
+
 }

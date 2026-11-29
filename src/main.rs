@@ -58,21 +58,7 @@ fn run_popup(text: Option<String>) -> Result<(), AppError> {
 }
 
 fn run_daemon() -> Result<(), AppError> {
-    let socket = ipc::socket_path();
-    let server = ipc::Server::bind(&socket).map_err(ipc_error)?;
-    let (tx, rx) = std::sync::mpsc::channel::<()>();
-    let guard = server.spawn(move |req| match req {
-        Request::Quit => {
-            let _ = tx.send(());
-            Response::ok()
-        }
-        Request::Ping => Response::ok(),
-        _ => Response::error("not implemented yet"),
-    });
-    let _ = rx.recv();
-    std::thread::sleep(Duration::from_millis(20));
-    drop(guard);
-    Ok(())
+    pock::daemon::run(&config::config_path(), &ipc::socket_path()).map_err(|e| AppError::Input(e.to_string()))
 }
 
 fn now() -> i64 {

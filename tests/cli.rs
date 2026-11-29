@@ -191,32 +191,3 @@ fn quit_without_daemon() {
     pock(&d).arg("quit").assert().code(1).stderr(contains("not running"));
     pock(&d).arg("reload").assert().code(1).stderr(contains("not running"));
 }
-
-#[test]
-fn daemon_lifecycle() {
-    let d = tempfile::tempdir().unwrap();
-    let mut child = std::process::Command::new(assert_cmd::cargo::cargo_bin("pock"))
-        .arg("daemon")
-        .env("XDG_CONFIG_HOME", d.path().join("config"))
-        .env("XDG_DATA_HOME", d.path().join("data"))
-        .env("XDG_RUNTIME_DIR", d.path())
-        .spawn()
-        .unwrap();
-    let sock = d.path().join("pock.sock");
-    let start = std::time::Instant::now();
-    while !sock.exists() && start.elapsed() < std::time::Duration::from_secs(3) {
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    }
-    assert!(sock.exists());
-    pock(&d).arg("quit").assert().success();
-    let start = std::time::Instant::now();
-    let status = loop {
-        if let Some(s) = child.try_wait().unwrap() {
-            break s;
-        }
-        assert!(start.elapsed() < std::time::Duration::from_secs(2), "daemon did not exit");
-        std::thread::sleep(std::time::Duration::from_millis(20));
-    };
-    assert!(status.success());
-    assert!(!sock.exists());
-}
