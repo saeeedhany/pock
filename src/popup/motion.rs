@@ -1,4 +1,4 @@
-use crate::x11::{Monitor, clamp, place};
+use crate::x11::{Monitor, clamp, monitor_at, place};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Drag {
@@ -30,6 +30,10 @@ impl Motion {
             self.pinned_at.get_or_insert(current);
             self.drag = Some(Drag { grab: (pointer.0.saturating_sub(current.0), pointer.1.saturating_sub(current.1)) });
         }
+    }
+
+    pub fn monitor(&self, pinned: bool, pointer: (i16, i16), current: Monitor, monitors: &[Monitor]) -> Monitor {
+        if pinned && !self.dragging() { current } else { monitor_at(monitors, pointer) }
     }
 
     pub fn dragging(&self) -> bool {
@@ -88,6 +92,19 @@ mod tests {
         assert_eq!(mo.target(true, (5000, 5000), (400, 300), SIZE, &M, 12), (800, 700));
         mo.release();
         assert!(!mo.dragging());
+    }
+
+    #[test]
+    fn monitor_follows_pointer_unless_pinned() {
+        let a = Monitor { x: 0, y: 0, w: 1000, h: 800 };
+        let b = Monitor { x: 1000, y: 0, w: 1280, h: 1024 };
+        let all = [a, b];
+        let mut mo = Motion::default();
+        assert_eq!(mo.monitor(false, (1500, 100), a, &all), b);
+        assert_eq!(mo.monitor(true, (1500, 100), a, &all), a);
+        mo.target(true, (0, 0), (100, 100), SIZE, &a, 12);
+        mo.press(true, (130, 120), (100, 100));
+        assert_eq!(mo.monitor(true, (1500, 100), a, &all), b);
     }
 
     #[test]

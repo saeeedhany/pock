@@ -547,3 +547,48 @@ fn reopened_popup_follows_again() {
     xdotool(&["mousemove", "450", "420"]);
     assert!(wait_until(500, || pock_geometry() == Some((462, 432))), "{:?}", pock_geometry());
 }
+
+fn pock_size() -> Option<(u16, u16)> {
+    let (conn, screen) = connect();
+    let root = conn.setup().roots[screen].root;
+    let tree = conn.query_tree(root).unwrap().reply().unwrap();
+    tree.children.iter().find_map(|w| {
+        let class = conn.get_property(false, *w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64).unwrap().reply().unwrap();
+        let attrs = conn.get_window_attributes(*w).unwrap().reply().unwrap();
+        (class.value.starts_with(b"pock\0") && attrs.map_state == MapState::VIEWABLE).then(|| {
+            let g = conn.get_geometry(*w).unwrap().reply().unwrap();
+            (g.width, g.height)
+        })
+    })
+}
+
+#[test]
+#[ignore]
+fn pressing_a_button_while_pinned_does_not_drag() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    xdotool(&["key", "space"]);
+    let (_, h) = pock_size().unwrap();
+    let (bx, by) = (312 + 14 + 10, 312 + h as i32 - 14 - 8);
+    xdotool(&["mousemove", &bx.to_string(), &by.to_string(), "mousedown", "1", "mousemove", "700", "700", "mouseup", "1"]);
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(pock_geometry(), Some((312, 312)));
+}
+
+#[test]
+#[ignore]
+fn escape_during_drag_leaves_next_popup_following() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    xdotool(&["key", "space"]);
+    xdotool(&["mousemove", "330", "322", "mousedown", "1", "mousemove", "400", "400"]);
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+    xdotool(&["mouseup", "1"]);
+    xdotool(&["mousemove", "600", "300"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    xdotool(&["mousemove", "620", "340"]);
+    assert!(wait_until(500, || pock_geometry() == Some((632, 352))), "{:?}", pock_geometry());
+}

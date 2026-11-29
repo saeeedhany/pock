@@ -369,6 +369,7 @@ impl Daemon {
     fn redraw(&mut self) -> Result<(), DaemonError> {
         let Some(popup) = self.controller.popup() else { return Ok(()) };
         let cfg = &self.settings.config;
+        self.monitor = self.motion.monitor(popup.pinned, self.anchor, self.monitor, &self.monitors);
         let max_h = (self.monitor.h as f32 * cfg.popup.max_height_ratio).max(120.0) as u32;
         let frame = self.renderer.render(popup, &self.settings.theme, &cfg.popup, &cfg.keys, max_h, self.rounded);
         let (w, h) = (frame.pixmap.width() as u16, frame.pixmap.height() as u16);
@@ -405,12 +406,8 @@ impl Daemon {
         if self.motion.dragging() {
             self.motion.drag(self.anchor);
         }
-        if !pinned || self.motion.dragging() {
-            let monitor = x11::monitor_at(&self.monitors, self.anchor);
-            if monitor != self.monitor {
-                self.monitor = monitor;
-                return self.redraw();
-            }
+        if self.motion.monitor(pinned, self.anchor, self.monitor, &self.monitors) != self.monitor {
+            return self.redraw();
         }
         let (x, y, w, h) = self.window.rect();
         let (nx, ny) = self.motion.target(pinned, self.anchor, (x, y), (w, h), &self.monitor, GAP);
