@@ -314,12 +314,7 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
             config.engines.timeout_ms = t;
         }
         config.engines.mymemory_email = e.mymemory_email.filter(|s| !s.trim().is_empty());
-        if let Some(url) = e.google_url.filter(|s| !s.trim().is_empty()) {
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                return Err(ConfigError::Invalid(format!("engines.google_url must start with http:// or https:// (got \"{url}\")")));
-            }
-            config.engines.google_url = Some(url);
-        }
+        config.engines.google_url = optional_url(e.google_url, "engines.google_url")?;
     }
 
     if let Some(a) = raw.anki {
@@ -327,10 +322,7 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
             config.anki.enabled = enabled;
         }
         if let Some(url) = a.url {
-            if !(url.starts_with("http://") || url.starts_with("https://")) {
-                return Err(ConfigError::Invalid(format!("anki.url must start with http:// or https:// (got \"{url}\")")));
-            }
-            config.anki.url = url;
+            config.anki.url = http_url(url, "anki.url")?;
         }
         config.anki.key = a.key.filter(|k| !k.is_empty());
         if let Some(deck) = a.deck {
@@ -409,7 +401,7 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
                 other => return Err(ConfigError::Invalid(format!("unknown speech provider \"{other}\" (available: google, espeak)"))),
             };
         }
-        config.speech.google_url = sp.google_url;
+        config.speech.google_url = optional_url(sp.google_url, "speech.google_url")?;
     }
 
     if let Some(k) = raw.keys {
@@ -430,6 +422,18 @@ fn invalid(message: &str) -> ConfigError {
     ConfigError::Invalid(message.to_string())
 }
 
+fn http_url(url: String, key: &str) -> Result<String, ConfigError> {
+    if url.starts_with("http://") || url.starts_with("https://") {
+        Ok(url)
+    } else {
+        Err(ConfigError::Invalid(format!("{key} must start with http:// or https:// (got \"{url}\")")))
+    }
+}
+
+fn optional_url(url: Option<String>, key: &str) -> Result<Option<String>, ConfigError> {
+    url.filter(|u| !u.trim().is_empty()).map(|u| http_url(u, key)).transpose()
+}
+
 fn in_range(value: Option<f32>, current: f32, min: f32, max: f32, key: &str) -> Result<f32, ConfigError> {
     match value {
         None => Ok(current),
@@ -447,7 +451,7 @@ pub fn load(path: &Path, env_lang: Option<&str>) -> Result<Config, ConfigError> 
     parse(&text, env_lang).map_err(|e| ConfigError::InFile { path: path.display().to_string(), message: e.to_string() })
 }
 
-fn xdg_dir(var: &str, fallback: &str) -> PathBuf {
+pub fn xdg_dir(var: &str, fallback: &str) -> PathBuf {
     match std::env::var_os(var).map(PathBuf::from) {
         Some(p) if p.is_absolute() => p,
         _ => std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/")).join(fallback),
@@ -464,6 +468,10 @@ pub fn history_path() -> PathBuf {
 
 pub fn cooldown_path() -> PathBuf {
     xdg_dir("XDG_STATE_HOME", ".local/state").join("pock").join("cooldown")
+}
+
+pub fn log_path() -> PathBuf {
+    xdg_dir("XDG_STATE_HOME", ".local/state").join("pock").join("daemon.log")
 }
 
 #[cfg(test)]
@@ -486,6 +494,8 @@ mod tests {
         assert_eq!(defaults(None).speech.google_url, None);
         let c = parse("[speech]\ngoogle_url = \"http://127.0.0.1:9/tts\"\n", None).unwrap();
         assert_eq!(c.speech.google_url.as_deref(), Some("http://127.0.0.1:9/tts"));
+        assert_eq!(parse("[speech]\ngoogle_url = \"\"\n", None).unwrap().speech.google_url, None);
+        assert!(parse("[speech]\ngoogle_url = \"translate.google.com\"\n", None).unwrap_err().to_string().contains("speech.google_url"));
     }
 
     #[test]

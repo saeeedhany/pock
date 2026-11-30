@@ -65,10 +65,6 @@ fn uid() -> u32 {
     std::fs::metadata("/proc/self").map_or(0, |m| m.uid())
 }
 
-fn home() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/"))
-}
-
 const MAX_SOCKET_PATH: usize = 100;
 
 pub fn socket_path_in(runtime: Option<PathBuf>, uid: u32) -> PathBuf {
@@ -80,14 +76,6 @@ pub fn socket_path_in(runtime: Option<PathBuf>, uid: u32) -> PathBuf {
 
 pub fn socket_path() -> PathBuf {
     socket_path_in(std::env::var_os("XDG_RUNTIME_DIR").map(PathBuf::from), uid())
-}
-
-pub fn log_path() -> PathBuf {
-    let state = match std::env::var_os("XDG_STATE_HOME").map(PathBuf::from) {
-        Some(dir) if dir.is_absolute() => dir,
-        _ => home().join(".local/state"),
-    };
-    state.join("pock").join("daemon.log")
 }
 
 pub fn send(path: &Path, req: &Request, timeout: Option<Duration>) -> Result<Response, IpcError> {
@@ -183,7 +171,7 @@ pub fn ensure_daemon(path: &Path, exe: &Path, timeout: Duration) -> Result<(), I
     if UnixStream::connect(path).is_ok() {
         return Ok(());
     }
-    let log = log_path();
+    let log = crate::config::log_path();
     if let Some(dir) = log.parent() {
         std::fs::create_dir_all(dir)?;
     }

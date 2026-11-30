@@ -64,7 +64,7 @@ pub fn pywal(json: &str) -> Option<HashMap<&'static str, String>> {
 }
 
 pub fn pywal_path() -> PathBuf {
-    std::env::var_os("HOME").map(PathBuf::from).unwrap_or_else(|| PathBuf::from("/")).join(".cache/wal/colors.json")
+    crate::config::xdg_dir("XDG_CACHE_HOME", ".cache").join("wal").join("colors.json")
 }
 
 const DEFAULTS: [(&str, &str); 5] = [
