@@ -161,8 +161,12 @@ impl Controller {
     }
 
     fn start(&mut self, text: String, source: Option<String>, target: Option<String>) -> Vec<Effect> {
-        let origin = self.popup.as_ref().map_or(Origin::Popup, |p| p.origin);
-        self.start_as(text, source, target, origin)
+        let (origin, pinned) = self.popup.as_ref().map_or((Origin::Popup, false), |p| (p.origin, p.pinned));
+        let effects = self.start_as(text, source, target, origin);
+        if let Some(p) = self.popup.as_mut() {
+            p.pinned = pinned;
+        }
+        effects
     }
 
     fn start_as(&mut self, text: String, source: Option<String>, target: Option<String>, origin: Origin) -> Vec<Effect> {
@@ -797,6 +801,26 @@ mod tests {
         c.action(Action::TogglePin);
         c.open(Some("other".into()));
         assert!(!c.popup().unwrap().pinned);
+    }
+
+    #[test]
+    fn pin_survives_swap_language_retry_and_edit() {
+        let mut c = ready_controller();
+        c.action(Action::TogglePin);
+        c.action(Action::Swap);
+        assert!(c.popup().unwrap().pinned);
+        c.action(Action::PickTarget);
+        c.picker_input(PickerInput::Enter);
+        assert!(c.popup().unwrap().pinned);
+        let id = c.current_id().unwrap();
+        c.translated(id, Err("offline".into()));
+        c.action(Action::Retry);
+        assert!(c.popup().unwrap().pinned);
+        let id = c.current_id().unwrap();
+        c.translated(id, Ok(ready("hello", "en", "ar")));
+        c.action(Action::Edit);
+        c.edit_input(PickerInput::Enter);
+        assert!(c.popup().unwrap().pinned);
     }
 
     #[test]
