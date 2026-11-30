@@ -397,3 +397,22 @@ fn anki_export_writes_a_deck_without_anki_turned_on() {
     assert!(bytes.starts_with(b"PK"));
     assert!(store.pending_anki().unwrap().len() == 1, "exporting must not mark words as sent");
 }
+
+#[test]
+fn deepl_from_the_config_translates() {
+    let url = libretranslate_server(r#"{"translations":[{"detected_source_language":"EN","text":"صباح الخير"}]}"#);
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("config/pock")).unwrap();
+    std::fs::write(
+        d.path().join("config/pock/config.toml"),
+        format!("[engines]\norder = [\"deepl\"]\ndeepl_key = \"k:fx\"\ndeepl_url = \"{url}/v2/translate\"\n"),
+    )
+    .unwrap();
+    pock(&d).args(["translate", "--json", "good morning"]).assert().success().stdout(contains("صباح الخير")).stdout(contains("\"engine\":\"deepl\""));
+}
+
+#[test]
+fn deepl_without_a_key_says_so() {
+    let d = tempfile::tempdir().unwrap();
+    pock(&d).args(["translate", "--engine", "deepl", "hello"]).assert().code(1).stderr(contains("deepl needs an API key"));
+}

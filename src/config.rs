@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::engine::{DEFAULT_ORDER, ENGINE_NAMES};
+use crate::engine::{DEEPL_NEEDS_KEY, DEFAULT_ORDER, ENGINE_NAMES};
 use crate::lang;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -171,6 +171,8 @@ pub struct Engines {
     pub google_url: Option<String>,
     pub libretranslate_url: Option<String>,
     pub libretranslate_key: Option<String>,
+    pub deepl_key: Option<String>,
+    pub deepl_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -269,6 +271,8 @@ struct RawEngines {
     google_url: Option<String>,
     libretranslate_url: Option<String>,
     libretranslate_key: Option<String>,
+    deepl_key: Option<String>,
+    deepl_url: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -292,6 +296,8 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
             google_url: None,
             libretranslate_url: None,
             libretranslate_key: None,
+            deepl_key: None,
+            deepl_url: None,
         },
         history: HistoryConfig { enabled: true },
         popup: PopupConfig {
@@ -356,6 +362,11 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
         config.engines.google_url = optional_url(e.google_url, "engines.google_url")?;
         config.engines.libretranslate_url = optional_url(e.libretranslate_url, "engines.libretranslate_url")?;
         config.engines.libretranslate_key = e.libretranslate_key.filter(|k| !k.trim().is_empty());
+        config.engines.deepl_key = e.deepl_key.map(|k| k.trim().to_string()).filter(|k| !k.is_empty());
+        config.engines.deepl_url = optional_url(e.deepl_url, "engines.deepl_url")?;
+        if config.engines.order.iter().any(|n| n == "deepl") && config.engines.deepl_key.is_none() {
+            return Err(invalid(DEEPL_NEEDS_KEY));
+        }
     }
 
     if let Some(a) = raw.anki {
@@ -601,6 +612,14 @@ mod tests {
         assert!(parse("[ocr]\nfoo = 1\n", None).is_err());
         let k = parse("[keys]\nocr = \"super+shift+a\"\nedit = \"E\"\n", None).unwrap().keys;
         assert_eq!((k.ocr.as_str(), k.edit.as_str()), ("super+shift+a", "E"));
+    }
+
+    #[test]
+    fn deepl_needs_a_key_when_listed() {
+        assert_eq!(parse("[engines]\norder = [\"deepl\"]\n", None).unwrap_err().to_string(), DEEPL_NEEDS_KEY);
+        let c = parse("[engines]\norder = [\"deepl\", \"google\"]\ndeepl_key = \" abc:fx \"\n", None).unwrap().engines;
+        assert_eq!((c.order, c.deepl_key.as_deref(), c.deepl_url), (vec!["deepl".to_string(), "google".to_string()], Some("abc:fx"), None));
+        assert_eq!(parse("[engines]\ndeepl_key = \"abc\"\n", None).unwrap().engines.order, vec!["google", "mymemory"]);
     }
 
     #[test]

@@ -1,6 +1,7 @@
 pub mod chain;
 pub mod chunk;
 pub mod cooldown;
+pub mod deepl;
 pub mod google;
 pub mod libretranslate;
 pub mod mymemory;
@@ -60,7 +61,8 @@ pub fn status_error(code: u16) -> EngineError {
     }
 }
 
-pub const ENGINE_NAMES: &[&str] = &["google", "mymemory", "libretranslate"];
+pub const ENGINE_NAMES: &[&str] = &["google", "mymemory", "libretranslate", "deepl"];
+pub const DEEPL_NEEDS_KEY: &str = "deepl needs an API key: set deepl_key under [engines]";
 pub const DEFAULT_ORDER: &[&str] = &["google", "mymemory"];
 
 pub fn build_chain(engines: &crate::config::Engines, only: Option<&str>) -> Result<Chain, crate::config::ConfigError> {
@@ -74,6 +76,10 @@ pub fn build_chain(engines: &crate::config::Engines, only: Option<&str>) -> Resu
         match name {
             "google" => list.push(Box::new(google::Google::new(timeout, engines.google_url.clone()))),
             "mymemory" => list.push(Box::new(mymemory::MyMemory::new(timeout, engines.mymemory_email.clone()))),
+            "deepl" => match &engines.deepl_key {
+                Some(key) => list.push(Box::new(deepl::DeepL::new(timeout, key.clone(), engines.deepl_url.clone()))),
+                None => return Err(crate::config::ConfigError::Invalid(DEEPL_NEEDS_KEY.to_string())),
+            },
             "libretranslate" => {
                 list.push(Box::new(libretranslate::LibreTranslate::new(timeout, engines.libretranslate_url.clone(), engines.libretranslate_key.clone())))
             }
@@ -96,6 +102,9 @@ mod tests {
         assert_eq!(build_chain(&engines, Some("mymemory")).unwrap().names(), vec!["mymemory"]);
         assert_eq!(build_chain(&engines, Some("libretranslate")).unwrap().names(), vec!["libretranslate"]);
         let e = build_chain(&engines, Some("bing")).err().unwrap().to_string();
-        assert!(e.contains("bing") && e.contains("google, mymemory, libretranslate"));
+        assert!(e.contains("bing") && e.contains("google, mymemory, libretranslate, deepl"));
+        assert_eq!(build_chain(&engines, Some("deepl")).err().unwrap().to_string(), DEEPL_NEEDS_KEY);
+        let keyed = crate::config::Engines { deepl_key: Some("k:fx".into()), ..engines };
+        assert_eq!(build_chain(&keyed, Some("deepl")).unwrap().names(), vec!["deepl"]);
     }
 }

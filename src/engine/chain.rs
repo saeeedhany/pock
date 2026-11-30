@@ -102,6 +102,7 @@ fn display_name(name: &str) -> String {
         "google" => "Google".to_string(),
         "mymemory" => "MyMemory".to_string(),
         "libretranslate" => "LibreTranslate".to_string(),
+        "deepl" => "DeepL".to_string(),
         other => other.to_string(),
     }
 }

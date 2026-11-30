@@ -41,6 +41,7 @@ Engines:
 2. `mymemory`: MyMemory's free public API, used automatically when Google fails or rate limits. Plain translation only, about 5000 characters a day. Set `mymemory_email` under `[engines]` to raise that limit.
 
 3. `libretranslate`: a [LibreTranslate](https://libretranslate.com) server, usually one running on your own machine, so text never leaves it. Plain translation with a few alternatives. It is not in the default order; add it yourself.
+4. `deepl`: [DeepL](https://www.deepl.com/pro-api), often the most natural phrasing, with your own API key (the free plan allows 500,000 characters a month). Plain translation. Set `deepl_key` under `[engines]` and add `deepl` to the order, for example `order = ["deepl", "google"]` to fall back to Google when the quota runs out. Free keys end in `:fx` and go to the free API by themselves.
 
 To send Google requests to a mirror or proxy that speaks the same API, set `google_url` under `[engines]` (it must start with `http://` or `https://`). Pronunciation has its own `google_url` under `[speech]` for the same purpose.
 
