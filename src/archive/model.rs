@@ -20,6 +20,7 @@ pub enum Effect {
     Commit(i64),
     Hold(i64),
     Refresh(i64),
+    Review,
     Open { text: String, target: String },
     FocusSearch,
     LeaveSearch,
@@ -153,6 +154,7 @@ impl Archive {
                 Vec::new()
             }
             Key::Char('q') => self.close(),
+            Key::Char('v') => vec![Effect::Review],
             Key::Char('S') => {
                 self.filter.starred = !self.filter.starred;
                 vec![Effect::Search(self.query.clone())]
@@ -545,6 +547,11 @@ mod tests {
         assert_eq!(a.notice(), Some("Updated from google"));
         a.refreshed(entry(9, "gone", "x"), "Updated".into());
         assert_eq!(ids(&a), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn v_starts_a_review() {
+        assert_eq!(three().key(Key::Char('v')), vec![Effect::Review]);
     }
 
     #[test]

@@ -1,4 +1,5 @@
 pub mod model;
+pub mod review;
 
 use std::time::Duration;
 
@@ -15,6 +16,7 @@ use crate::model::Translation;
 use crate::theme::{self, Color as PockColor};
 use crate::x11::Monitor;
 use model::{Archive, Effect, Key, LIMIT};
+use review::{ReviewEffect, SESSION_LIMIT, Session};
 
 const SEARCH: &str = "search";
 const LIST: &str = "list";
@@ -41,6 +43,9 @@ enum Msg {
 
 struct State {
     archive: Archive,
+    review: Option<Session>,
+    review_note: Option<String>,
+    speaker: crate::speech::Speaker,
     store: Store,
     config: Config,
     colors: Colors,
@@ -95,7 +100,7 @@ fn screen(config: &Config) -> (Colors, Option<Monitor>) {
     (colors, monitor)
 }
 
-pub fn run(config: Config) -> Result<(), String> {
+pub fn run(config: Config, review: bool) -> Result<(), String> {
     if std::env::var_os("WINIT_X11_SCALE_FACTOR").is_none() {
         unsafe { std::env::set_var("WINIT_X11_SCALE_FACTOR", "1") };
     }
@@ -114,8 +119,14 @@ pub fn run(config: Config) -> Result<(), String> {
     let cell = std::sync::Mutex::new(Some((store, config)));
     let boot = move || {
         let (store, config) = cell.lock().unwrap_or_else(|e| e.into_inner()).take().expect("the archive starts once");
-        let mut state = State { archive: Archive::new(), store, config, colors, font, size, offset: 0.0, window: start };
+        let speaker =
+            crate::speech::Speaker::new(config.speech.provider, Duration::from_millis(config.engines.timeout_ms)).with_url(config.speech.google_url.clone());
+        let mut state =
+            State { archive: Archive::new(), review: None, review_note: None, speaker, store, config, colors, font, size, offset: 0.0, window: start };
         state.search(String::new());
+        if review {
+            state.start_review();
+        }
         state
     };
     let window = window::Settings {
@@ -202,7 +213,47 @@ impl State {
         self.offset = 0.0;
     }
 
+    fn start_review(&mut self) {
+        let now = crate::history::now();
+        let (cards, note) = match self.store.due_reviews(now, SESSION_LIMIT) {
+            Ok(cards) => (cards, None),
+            Err(e) => (Vec::new(), Some(e.to_string())),
+        };
+        self.review = Some(Session::new(cards));
+        self.review_note = note;
+    }
+
+    fn apply_review(&mut self, effects: Vec<ReviewEffect>) -> Task<Msg> {
+        for effect in effects {
+            match effect {
+                ReviewEffect::Save { id, due, interval } => {
+                    if let Err(e) = self.store.set_review(id, due, interval) {
+                        self.review_note = Some(e.to_string());
+                    }
+                }
+                ReviewEffect::Speak { text, lang } => {
+                    if self.speaker.is_playing() {
+                        self.speaker.stop();
+                    } else if let Err(e) = self.speaker.speak(&text, &lang) {
+                        self.review_note = Some(e.to_string());
+                    }
+                }
+                ReviewEffect::Leave => {
+                    self.speaker.stop();
+                    self.review = None;
+                    self.review_note = None;
+                    self.search(self.archive.query_text().to_string());
+                }
+            }
+        }
+        Task::none()
+    }
+
     fn update(&mut self, msg: Msg) -> Task<Msg> {
+        if let (Msg::Key(k), Some(session)) = (&msg, self.review.as_mut()) {
+            let effects = session.key(*k, crate::history::now());
+            return self.apply_review(effects);
+        }
         let effects = match msg {
             Msg::Key(k) => {
                 let before = self.archive.selected();
@@ -282,6 +333,7 @@ impl State {
                 Effect::FocusSearch => tasks.push(operation::focus(SEARCH)),
                 Effect::LeaveSearch => tasks.push(operation::focus(LIST)),
                 Effect::Refresh(id) => tasks.push(self.refresh(id)),
+                Effect::Review => self.start_review(),
                 Effect::Open { text, target } => tasks.push(open_in_popup(text, target)),
                 Effect::Close => tasks.push(iced::exit()),
             }
@@ -366,6 +418,9 @@ impl State {
     }
 
     fn view(&self) -> Element<'_, Msg> {
+        if let Some(session) = &self.review {
+            return self.review_view(session);
+        }
         let c = self.colors;
         let search =
             text_input("search your history", self.archive.query_text()).id(SEARCH).on_input(Msg::Query).size(self.size).padding(Padding::from([8, 12])).style(
@@ -398,31 +453,92 @@ impl State {
     }
 
     fn footer(&self) -> Element<'_, Msg> {
+        let keys = [
+            ("k j", "move"),
+            ("/", "search"),
+            ("enter", "popup"),
+            ("s", "star"),
+            ("S", "starred"),
+            ("l", "languages"),
+            ("r", "refresh"),
+            ("v", "review"),
+            ("d", "delete"),
+            ("esc", "close"),
+        ];
+        self.hints(self.archive.notice(), &keys)
+    }
+
+    fn hints(&self, notice: Option<&str>, keys: &[(&'static str, &'static str)]) -> Element<'_, Msg> {
         let c = self.colors;
         let small = self.size * 0.85;
-        let content: Element<'_, Msg> = match self.archive.notice() {
+        let content: Element<'_, Msg> = match notice {
             Some(n) => self.label(n.to_string(), c.accent).size(small).into(),
-            None => {
-                let keys = [
-                    ("k j", "move"),
-                    ("/", "search"),
-                    ("enter", "popup"),
-                    ("s", "star"),
-                    ("S", "starred"),
-                    ("l", "languages"),
-                    ("r", "refresh"),
-                    ("y", "copy"),
-                    ("d", "delete"),
-                    ("esc", "close"),
-                ];
-                row(keys
-                    .into_iter()
-                    .map(|(k, what)| row![self.label(k, c.accent).size(small).font(self.bold()), self.label(what, c.dim).size(small)].spacing(6).into()))
-                .spacing(20)
-                .into()
-            }
+            None => row(keys
+                .iter()
+                .map(|(k, what)| row![self.label(*k, c.accent).size(small).font(self.bold()), self.label(*what, c.dim).size(small)].spacing(6).into()))
+            .spacing(20)
+            .into(),
         };
         container(content).padding(Padding::from([0, PAD])).height(BOTTOM).align_y(iced::Center).into()
+    }
+
+    fn review_view(&self, session: &Session) -> Element<'_, Msg> {
+        let c = self.colors;
+        let counts = format!("{} left  \u{00B7}  {} reviewed", session.left(), session.reviewed());
+        let top = container(
+            row![self.label("review", c.accent).font(self.bold()), Space::new().width(Length::Fill), self.label(counts, c.dim).size(self.size * 0.9)]
+                .align_y(iced::Center),
+        )
+        .padding(Padding::from([0, PAD]))
+        .height(TOP)
+        .align_y(iced::Center);
+        let body: Element<'_, Msg> = match session.current() {
+            Some(card) => {
+                let t = &card.entry.translation;
+                let mut col = column![self.label(t.source_text.clone(), c.fg).size(self.size * 2.0).font(self.bold())].spacing(14).align_x(iced::Center);
+                if session.shown() {
+                    col = col.push(container(self.line()).width(320)).push(self.label(t.text.clone(), c.fg).size(self.size * 1.6));
+                    if let Some(r) = t.source_translit.as_ref().or(t.target_translit.as_ref()) {
+                        col = col.push(self.label(r.clone(), c.dim));
+                    }
+                    let sep = if lang::is_rtl(&t.target_lang) { "\u{060C} " } else { ", " };
+                    for g in t.dictionary.iter().take(2) {
+                        let words: Vec<&str> = g.entries.iter().take(6).map(|w| w.word.as_str()).collect();
+                        col = col.push(
+                            row![self.label(g.pos.clone(), c.accent).size(self.size * 0.85), self.label(words.join(sep), c.fg)]
+                                .spacing(10)
+                                .align_y(iced::Center),
+                        );
+                    }
+                    if let Some(x) = t.examples.first() {
+                        col = col.push(self.label(format!("\u{201C}{x}\u{201D}"), c.dim).size(self.size * 0.92));
+                    }
+                    let pair = format!("{} \u{2192} {}", lang::name(&t.source_lang), lang::name(&t.target_lang)).to_lowercase();
+                    col = col.push(self.label(pair, c.dim).size(self.size * 0.85));
+                }
+                col.into()
+            }
+            None => {
+                let title = if session.reviewed() == 0 { "nothing to review right now" } else { "all done for now" };
+                let now = crate::history::now();
+                let next = match self.store.next_review(now) {
+                    Ok(Some(due)) => format!("the next word is due {}", crate::review::when(due, now)),
+                    _ => "star words with f in the popup or s in the list to review them here".to_string(),
+                };
+                column![self.label(title, c.fg).size(self.size * 1.4), self.label(next, c.dim)].spacing(10).align_x(iced::Center).into()
+            }
+        };
+        let body = container(body).width(Length::Fill).height(Length::Fill).padding(PAD).align_x(iced::Center).align_y(iced::Center);
+        let keys: &[(&'static str, &'static str)] = match (session.current(), session.shown()) {
+            (None, _) => &[("esc", "back to the list")],
+            (Some(_), false) => &[("space", "show"), ("p", "hear"), ("esc", "back to the list")],
+            (Some(_), true) => &[("1", "again"), ("2", "hard"), ("3", "good"), ("4", "easy"), ("p", "hear"), ("esc", "back to the list")],
+        };
+        container(column![top, self.line(), body, self.line(), self.hints(self.review_note.as_deref(), keys)])
+            .style(move |_| container::Style { background: Some(Background::Color(c.bg)), text_color: Some(c.fg), ..Default::default() })
+            .width(Length::Fill)
+            .height(Length::Fill)
+            .into()
     }
 
     fn row_chars(&self) -> usize {

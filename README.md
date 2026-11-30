@@ -300,11 +300,22 @@ Keys:
 5. `l` steps through the language pairs in your history (english → arabic, then arabic → english and so on), then back to all. The filters in use show next to the count.
 6. `Enter` opens the entry in the popup, in the language it was translated to, to hear it, swap it or change the language. It starts the daemon when needed.
 7. `r` asks the engines again and replaces the saved translation with the new answer.
-8. `y` copies the translation, `Y` the source.
-9. `d` deletes, and `u` brings it back within 10 seconds.
-10. `Escape` clears the search, or closes the window when the search is empty. `q` closes it too.
+8. `v` starts a review of your starred words (see below).
+9. `y` copies the translation, `Y` the source.
+10. `d` deletes, and `u` brings it back within 10 seconds.
+11. `Escape` clears the search, or closes the window when the search is empty. `q` closes it too.
 
 Copied text stays on the clipboard while the window is open; after it closes, it stays only if you run a clipboard manager.
+
+## Review
+
+```sh
+pock review
+```
+
+quizzes you on your starred words in the same window (`v` in the archive does the same). You see the word; `space` shows the translation, its reading, the dictionary lines and an example, and `p` pronounces the word. Then grade yourself: `1` again, `2` hard, `3` good, `4` easy. Words you get wrong come back at the end of the session; the rest come back after a gap that grows each time you know them (one day, then a few days, then weeks). New stars join the next review. `Escape` goes back to the list.
+
+The schedule lives in your history file, so it needs nothing else and works with or without Anki.
 
 ## Anki
 

@@ -40,6 +40,8 @@ pub enum Command {
     History(HistoryArgs),
     #[command(about = "Open a window to search, read, star and delete your history")]
     Archive,
+    #[command(about = "Quiz yourself on your starred words")]
+    Review,
     #[command(about = "Send starred translations to Anki")]
     Anki {
         #[command(subcommand)]

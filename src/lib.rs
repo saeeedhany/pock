@@ -13,6 +13,7 @@ pub mod model;
 pub mod ocr;
 pub mod output;
 pub mod popup;
+pub mod review;
 pub mod route;
 pub mod select;
 pub mod speech;

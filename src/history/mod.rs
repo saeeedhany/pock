@@ -70,9 +70,19 @@ pub enum HistoryError {
     NewerSchema(i64),
 }
 
-const SCHEMA_VERSION: i64 = 2;
+const SCHEMA_VERSION: i64 = 3;
 
 const ADD_ANKI: &str = "ALTER TABLE entries ADD COLUMN anki_sent INTEGER;";
+
+const ADD_REVIEW_DUE: &str = "ALTER TABLE entries ADD COLUMN review_due INTEGER;";
+
+const ADD_REVIEW_INTERVAL: &str = "ALTER TABLE entries ADD COLUMN review_interval REAL;";
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct ReviewCard {
+    pub entry: Entry,
+    pub interval: f64,
+}
 
 const SCHEMA: &str = "
 CREATE TABLE entries (
@@ -235,19 +245,46 @@ impl Store {
             .transpose()
     }
 
+    fn add_column(conn: &Connection, name: &str, sql: &str) -> Result<(), HistoryError> {
+        let has: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name = ?1", [name], |r| r.get(0))?;
+        if has == 0 {
+            conn.execute_batch(sql)?;
+        }
+        Ok(())
+    }
+
     fn migrate(conn: &Connection) -> Result<(), HistoryError> {
         let version: i64 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
         if version == 0 {
             conn.execute_batch(SCHEMA)?;
         }
         if version < 2 {
-            let has: i64 = conn.query_row("SELECT COUNT(*) FROM pragma_table_info('entries') WHERE name = 'anki_sent'", [], |r| r.get(0))?;
-            if has == 0 {
-                conn.execute_batch(ADD_ANKI)?;
-            }
-            conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
+            Store::add_column(conn, "anki_sent", ADD_ANKI)?;
         }
+        if version < 3 {
+            Store::add_column(conn, "review_due", ADD_REVIEW_DUE)?;
+            Store::add_column(conn, "review_interval", ADD_REVIEW_INTERVAL)?;
+        }
+        conn.execute_batch(&format!("PRAGMA user_version = {SCHEMA_VERSION};"))?;
         Ok(())
+    }
+
+    pub fn due_reviews(&self, now: i64, limit: usize) -> Result<Vec<ReviewCard>, HistoryError> {
+        let mut stmt = self.conn.prepare(&format!(
+            "SELECT {COLUMNS}, COALESCE(e.review_interval, 0) FROM entries e WHERE starred = 1 AND (review_due IS NULL OR review_due <= ?1)
+             ORDER BY review_due IS NULL, review_due, first_used, id LIMIT ?2"
+        ))?;
+        let rows = stmt.query_map(params![now, limit as i64], |r| Ok((Store::entry(r)?, r.get::<_, f64>(7)?)))?.collect::<Result<Vec<_>, _>>()?;
+        rows.into_iter().map(|(e, interval)| Ok(ReviewCard { entry: Store::finish(e)?, interval })).collect()
+    }
+
+    pub fn set_review(&self, id: i64, due: i64, interval: f64) -> Result<(), HistoryError> {
+        self.conn.execute("UPDATE entries SET review_due = ?2, review_interval = ?3 WHERE id = ?1", params![id, due, interval])?;
+        Ok(())
+    }
+
+    pub fn next_review(&self, now: i64) -> Result<Option<i64>, HistoryError> {
+        Ok(self.conn.query_row("SELECT MIN(review_due) FROM entries WHERE starred = 1 AND review_due > ?1", [now], |r| r.get(0))?)
     }
 
     pub fn pending_anki(&self) -> Result<Vec<Entry>, HistoryError> {
@@ -406,7 +443,8 @@ mod tests {
         }
         let s = Store::open(&path).unwrap();
         let version: i64 = s.conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
-        assert_eq!(version, 2);
+        assert_eq!(version, SCHEMA_VERSION);
+        assert_eq!(s.due_reviews(5, 10).unwrap().len(), 1);
         assert_eq!(s.pending_anki().unwrap().len(), 1);
     }
 
@@ -440,6 +478,40 @@ mod tests {
             });
             assert!(results.iter().all(|ok| *ok), "{results:?}");
         }
+    }
+
+    #[test]
+    fn version_two_database_gets_review_columns() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("history.db");
+        {
+            let conn = Connection::open(&path).unwrap();
+            conn.execute_batch(&format!("BEGIN; {SCHEMA} {ADD_ANKI} PRAGMA user_version = 2; COMMIT;")).unwrap();
+        }
+        let s = Store::open(&path).unwrap();
+        let id = s.record(&tr("run", "يجري", "en", "ar"), Origin::Cli, 1).unwrap();
+        s.set_starred(id, true).unwrap();
+        s.set_review(id, 100, 2.5).unwrap();
+        assert_eq!(s.due_reviews(100, 10).unwrap()[0].interval, 2.5);
+    }
+
+    #[test]
+    fn due_reviews_come_first_then_new_words_and_starred_only() {
+        let s = store();
+        let new_word = s.record(&tr("new", "جديد", "en", "ar"), Origin::Cli, 1).unwrap();
+        let due = s.record(&tr("due", "مستحق", "en", "ar"), Origin::Cli, 2).unwrap();
+        let later = s.record(&tr("later", "لاحقا", "en", "ar"), Origin::Cli, 3).unwrap();
+        s.record(&tr("plain", "عادي", "en", "ar"), Origin::Cli, 4).unwrap();
+        for id in [new_word, due, later] {
+            s.set_starred(id, true).unwrap();
+        }
+        s.set_review(due, 50, 1.0).unwrap();
+        s.set_review(later, 500, 4.0).unwrap();
+        let ids: Vec<i64> = s.due_reviews(100, 10).unwrap().iter().map(|c| c.entry.id).collect();
+        assert_eq!(ids, vec![due, new_word]);
+        assert_eq!(s.due_reviews(100, 1).unwrap().len(), 1);
+        assert_eq!(s.next_review(100).unwrap(), Some(500));
+        assert_eq!(s.next_review(600).unwrap(), None);
     }
 
     #[test]
