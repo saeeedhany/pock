@@ -177,13 +177,7 @@ pub fn ensure_daemon(path: &Path, exe: &Path, timeout: Duration) -> Result<(), I
     }
     let out = std::fs::OpenOptions::new().create(true).append(true).open(&log)?;
     let err = out.try_clone()?;
-    Command::new(exe)
-        .arg("daemon")
-        .stdin(Stdio::null())
-        .stdout(Stdio::from(out))
-        .stderr(Stdio::from(err))
-        .process_group(0)
-        .spawn()?;
+    Command::new(exe).arg("daemon").stdin(Stdio::null()).stdout(Stdio::from(out)).stderr(Stdio::from(err)).process_group(0).spawn()?;
     let started = Instant::now();
     while started.elapsed() < timeout {
         if UnixStream::connect(path).is_ok() {
@@ -307,7 +301,6 @@ mod tests {
         assert_eq!(socket_path_in(None, 7), PathBuf::from("/tmp/pock-7.sock"));
     }
 
-
     #[test]
     fn silent_listener_counts_as_running() {
         let d = dir();
@@ -327,12 +320,14 @@ mod tests {
             }
             Response::ok()
         });
-        let slow = { let p = p.clone(); std::thread::spawn(move || send(&p, &Request::Reload, Some(Duration::from_secs(2)))) };
+        let slow = {
+            let p = p.clone();
+            std::thread::spawn(move || send(&p, &Request::Reload, Some(Duration::from_secs(2))))
+        };
         std::thread::sleep(Duration::from_millis(50));
         let start = std::time::Instant::now();
         assert!(send(&p, &Request::Ping, Some(Duration::from_secs(1))).unwrap().ok);
         assert!(start.elapsed() < Duration::from_millis(300));
         assert!(slow.join().unwrap().unwrap().ok);
     }
-
 }

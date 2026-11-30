@@ -73,10 +73,7 @@ pub fn build_chain(engines: &crate::config::Engines, only: Option<&str>) -> Resu
             "google" => list.push(Box::new(google::Google::new(timeout, engines.google_url.clone()))),
             "mymemory" => list.push(Box::new(mymemory::MyMemory::new(timeout, engines.mymemory_email.clone()))),
             other => {
-                return Err(crate::config::ConfigError::Invalid(format!(
-                    "unknown engine \"{other}\" (available: {})",
-                    ENGINE_NAMES.join(", ")
-                )));
+                return Err(crate::config::ConfigError::Invalid(format!("unknown engine \"{other}\" (available: {})", ENGINE_NAMES.join(", "))));
             }
         }
     }

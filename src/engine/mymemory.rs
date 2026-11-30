@@ -85,16 +85,9 @@ fn status_of(root: &Value) -> Option<u16> {
 
 pub fn parse(body: &str, source_text: &str, source: &str, target: &str) -> Result<Translation, EngineError> {
     let root: Value = serde_json::from_str(body).map_err(|_| EngineError::BadResponse("not JSON".to_string()))?;
-    let raw = root
-        .get("responseData")
-        .and_then(|d| d.get("translatedText"))
-        .and_then(Value::as_str)
-        .unwrap_or_default();
+    let raw = root.get("responseData").and_then(|d| d.get("translatedText")).and_then(Value::as_str).unwrap_or_default();
     let status = status_of(&root);
-    if root.get("quotaFinished").and_then(Value::as_bool) == Some(true)
-        || status == Some(429)
-        || raw.starts_with("MYMEMORY WARNING")
-    {
+    if root.get("quotaFinished").and_then(Value::as_bool) == Some(true) || status == Some(429) || raw.starts_with("MYMEMORY WARNING") {
         return Err(EngineError::RateLimited);
     }
     match status {
@@ -118,11 +111,7 @@ pub fn parse(body: &str, source_text: &str, source: &str, target: &str) -> Resul
     };
     let source_lang = if source == AUTODETECT {
         let found = root.get("responseData").and_then(|d| d.get("detectedLanguage")).and_then(Value::as_str);
-        found
-            .and_then(lang::normalize)
-            .map(str::to_string)
-            .or_else(|| lang::detect(source_text))
-            .unwrap_or_else(|| "en".to_string())
+        found.and_then(lang::normalize).map(str::to_string).or_else(|| lang::detect(source_text)).unwrap_or_else(|| "en".to_string())
     } else {
         source.to_string()
     };
@@ -180,14 +169,7 @@ pub fn strip_markup(s: &str) -> String {
         out.push(c);
         i += c.len_utf8();
     }
-    out.replace("&lt;", "<")
-        .replace("&gt;", ">")
-        .replace("&quot;", "\"")
-        .replace("&#39;", "'")
-        .replace("&apos;", "'")
-        .replace("&amp;", "&")
-        .trim()
-        .to_string()
+    out.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&apos;", "'").replace("&amp;", "&").trim().to_string()
 }
 
 #[cfg(test)]

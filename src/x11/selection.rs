@@ -116,7 +116,14 @@ pub fn read_selection(
     Ok(None)
 }
 
-pub fn read_text(conn: &impl Connection, window: Window, atoms: &Atoms, timeout: Duration, max_bytes: usize, pending: &mut Vec<Event>) -> Result<Option<String>, X11Error> {
+pub fn read_text(
+    conn: &impl Connection,
+    window: Window,
+    atoms: &Atoms,
+    timeout: Duration,
+    max_bytes: usize,
+    pending: &mut Vec<Event>,
+) -> Result<Option<String>, X11Error> {
     let primary = read_selection(conn, window, atoms, Which::Primary, timeout, max_bytes, pending)?;
     if primary.as_deref().is_some_and(|t| !t.trim().is_empty()) {
         return Ok(primary);

@@ -903,7 +903,8 @@ fn show_text(text: &str) -> TextWindow {
     x11::put_image_bands(&conn, pm, gc, s.root_depth, w as u16, h as u16, &data).unwrap();
     let id = conn.generate_id().unwrap();
     let aux = CreateWindowAux::new().override_redirect(1).background_pixmap(pm);
-    conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT, id, s.root, 100, 100, w as u16, h as u16, 0, WindowClass::INPUT_OUTPUT, x11rb::COPY_FROM_PARENT, &aux).unwrap();
+    conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT, id, s.root, 100, 100, w as u16, h as u16, 0, WindowClass::INPUT_OUTPUT, x11rb::COPY_FROM_PARENT, &aux)
+        .unwrap();
     conn.map_window(id).unwrap();
     conn.free_pixmap(pm).unwrap();
     conn.free_gc(gc).unwrap();
@@ -1112,7 +1113,8 @@ fn ocr_waits_for_a_held_hotkey() {
     let d = Daemon::start();
     let (holder, _) = connect();
     hold_keyboard(&holder);
-    let child = env_cmd(d.dir.path(), &bin()).args(["ocr", "--print"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let child =
+        env_cmd(d.dir.path(), &bin()).args(["ocr", "--print"]).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
     std::thread::sleep(Duration::from_millis(500));
     holder.ungrab_keyboard(x11rb::CURRENT_TIME).unwrap();
     holder.sync().unwrap();
@@ -1311,7 +1313,10 @@ fn recording_anki() -> (String, Arc<std::sync::Mutex<Vec<String>>>) {
                 got.extend_from_slice(&buf[..n]);
                 let text = String::from_utf8_lossy(&got).to_string();
                 if let Some(end) = text.find("\r\n\r\n") {
-                    let len = text[..end].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                    let len = text[..end]
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok()))
+                        .unwrap_or(0);
                     if got.len() >= end + 4 + len {
                         break;
                     }
@@ -1337,7 +1342,8 @@ fn closed_port_url() -> String {
 
 fn with_anki(d: &Daemon, url: &str) {
     let conf = d.dir.path().join("config/pock/config.toml");
-    let text = std::fs::read_to_string(&conf).unwrap() + &format!("[anki]\nenabled = true\nurl = \"{url}\"\n[speech]\ngoogle_url = \"{}/tts\"\n", closed_port_url());
+    let text =
+        std::fs::read_to_string(&conf).unwrap() + &format!("[anki]\nenabled = true\nurl = \"{url}\"\n[speech]\ngoogle_url = \"{}/tts\"\n", closed_port_url());
     std::fs::write(&conf, text).unwrap();
     assert!(d.run(&["reload"]).status.success());
 }
@@ -1390,7 +1396,8 @@ fn a_waiting_word_goes_with_the_next_star() {
     let conf = d.dir.path().join("config/pock/config.toml");
     let text = std::fs::read_to_string(&conf).unwrap();
     let start = text.find("[anki]").unwrap();
-    std::fs::write(&conf, format!("{}[anki]\nenabled = true\nurl = \"{url}\"\n[speech]\ngoogle_url = \"{}/tts\"\n", &text[..start], closed_port_url())).unwrap();
+    std::fs::write(&conf, format!("{}[anki]\nenabled = true\nurl = \"{url}\"\n[speech]\ngoogle_url = \"{}/tts\"\n", &text[..start], closed_port_url()))
+        .unwrap();
     assert!(d.run(&["reload"]).status.success());
     assert!(d.run(&["popup", "--text", "good evening"]).status.success());
     assert!(wait_until(8000, || d.history().contains("good evening")));

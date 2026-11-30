@@ -134,12 +134,8 @@ impl Anki {
         if let Some(key) = &self.key {
             body["key"] = json!(key);
         }
-        let mut resp = self
-            .agent
-            .post(&self.url)
-            .header("Content-Type", "application/json")
-            .send(body.to_string())
-            .map_err(|e| AnkiError::Unreachable(e.to_string()))?;
+        let mut resp =
+            self.agent.post(&self.url).header("Content-Type", "application/json").send(body.to_string()).map_err(|e| AnkiError::Unreachable(e.to_string()))?;
         let text = resp.body_mut().read_to_string().map_err(|e| AnkiError::Unreachable(e.to_string()))?;
         let reply: Value = serde_json::from_str(&text).map_err(|_| AnkiError::Api(format!("unexpected reply from {}", self.url)))?;
         match reply.get("error").and_then(Value::as_str) {
@@ -163,7 +159,9 @@ impl Anki {
         if self.names("modelNames", json!({}))?.iter().any(|n| n == NOTE_TYPE) {
             let have = self.names("modelFieldNames", json!({ "modelName": NOTE_TYPE }))?;
             if !NOTE_FIELDS.iter().all(|f| have.iter().any(|h| h == f)) {
-                return Err(AnkiError::Api(format!("Anki already has a note type called {NOTE_TYPE} with other fields; rename it in Anki and pock will make its own")));
+                return Err(AnkiError::Api(format!(
+                    "Anki already has a note type called {NOTE_TYPE} with other fields; rename it in Anki and pock will make its own"
+                )));
             }
             return Ok(());
         }
@@ -315,7 +313,10 @@ mod tests {
                         got.extend_from_slice(&buf[..n]);
                         let text = String::from_utf8_lossy(&got).to_string();
                         if let Some(end) = text.find("\r\n\r\n") {
-                            let len = text[..end].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                            let len = text[..end]
+                                .lines()
+                                .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok()))
+                                .unwrap_or(0);
                             if got.len() >= end + 4 + len {
                                 break Some(got[end + 4..end + 4 + len].to_vec());
                             }
@@ -326,7 +327,12 @@ mod tests {
                     let action = req["action"].as_str().unwrap_or_default().to_string();
                     seen.lock().unwrap().push((action.clone(), req.clone()));
                     let reply = respond(&action, &req["params"]).to_string();
-                    let _ = write!(stream, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}", reply.len(), reply);
+                    let _ = write!(
+                        stream,
+                        "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        reply.len(),
+                        reply
+                    );
                 });
             }
         });
@@ -358,7 +364,10 @@ mod tests {
             engine: "google".into(),
             target_translit: Some("yajri".into()),
             dictionary: vec![
-                DictGroup { pos: "verb".into(), entries: ["ركض", "جري", "شغل"].iter().map(|w| DictEntry { word: w.to_string(), reverse: vec![], score: 0.1 }).collect() },
+                DictGroup {
+                    pos: "verb".into(),
+                    entries: ["ركض", "جري", "شغل"].iter().map(|w| DictEntry { word: w.to_string(), reverse: vec![], score: 0.1 }).collect(),
+                },
                 DictGroup { pos: "noun".into(), entries: vec![DictEntry { word: "جولة".into(), reverse: vec![], score: 0.1 }] },
                 DictGroup { pos: "adjective".into(), entries: vec![DictEntry { word: "x".into(), reverse: vec![], score: 0.1 }] },
             ],

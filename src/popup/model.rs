@@ -701,7 +701,8 @@ mod tests {
         let mut c = Controller::default();
         c.open(Some("run".into()));
         let mut t = ready("run", "en", "ar");
-        t.dictionary = vec![crate::model::DictGroup { pos: "verb".into(), entries: vec![crate::model::DictEntry { word: "ركض".into(), reverse: vec![], score: 0.1 }] }];
+        t.dictionary =
+            vec![crate::model::DictGroup { pos: "verb".into(), entries: vec![crate::model::DictEntry { word: "ركض".into(), reverse: vec![], score: 0.1 }] }];
         c.translated(1, Ok(t));
         c
     }
@@ -773,7 +774,6 @@ mod tests {
         assert!(c.popup().is_none());
         assert!(c.dismiss().is_empty());
     }
-
 
     #[test]
     fn notice_shows_on_current_popup() {

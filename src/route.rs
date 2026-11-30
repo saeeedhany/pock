@@ -52,13 +52,7 @@ pub fn saved(store: &crate::history::Store, text: &str, source: Option<&str>, ex
     Some(t)
 }
 
-pub fn translate_routed(
-    chain: &Chain,
-    text: &str,
-    source: Option<&str>,
-    explicit_target: Option<&str>,
-    langs: &Languages,
-) -> Result<Translation, RouteError> {
+pub fn translate_routed(chain: &Chain, text: &str, source: Option<&str>, explicit_target: Option<&str>, langs: &Languages) -> Result<Translation, RouteError> {
     let nowhere_else = |code: &str| explicit_target.is_none() && langs.secondary.is_none() && code == langs.primary;
     let target = pick_target(text, source, explicit_target, langs);
     let first = match chain.translate(&Request { text, source, target: &target }) {
@@ -123,7 +117,14 @@ mod tests {
     fn saved_answer_uses_the_routed_target() {
         let store = crate::history::Store::open_in_memory().unwrap();
         for tl in ["ar", "fr"] {
-            let t = Translation { source_text: "hello".into(), text: format!("hello {tl}"), source_lang: "en".into(), target_lang: tl.into(), engine: "google".into(), ..Default::default() };
+            let t = Translation {
+                source_text: "hello".into(),
+                text: format!("hello {tl}"),
+                source_lang: "en".into(),
+                target_lang: tl.into(),
+                engine: "google".into(),
+                ..Default::default()
+            };
             store.record(&t, crate::history::Origin::Cli, 10).unwrap();
         }
         let plain = saved(&store, "hello", None, None, &ar_en()).unwrap();
@@ -133,7 +134,14 @@ mod tests {
     }
 
     fn record(store: &crate::history::Store, text: &str, out: &str, sl: &str, tl: &str, now: i64) {
-        let t = Translation { source_text: text.into(), text: out.into(), source_lang: sl.into(), target_lang: tl.into(), engine: "google".into(), ..Default::default() };
+        let t = Translation {
+            source_text: text.into(),
+            text: out.into(),
+            source_lang: sl.into(),
+            target_lang: tl.into(),
+            engine: "google".into(),
+            ..Default::default()
+        };
         store.record(&t, crate::history::Origin::Cli, now).unwrap();
     }
 
@@ -265,5 +273,4 @@ mod tests {
         assert_eq!(*targets.lock().unwrap(), vec!["en"]);
         assert_eq!(t.target_lang, "en");
     }
-
 }

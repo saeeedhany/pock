@@ -83,9 +83,7 @@ fn screen(config: &Config) -> (Colors, Option<Monitor>) {
             let root = conn.setup().roots.get(screen)?.root;
             let atoms = crate::x11::Atoms::new(&conn).ok()?.reply().ok()?;
             let xres = crate::x11::resource_text(&conn, root, &atoms);
-            let monitor = crate::x11::pointer(&conn, root)
-                .ok()
-                .and_then(|p| crate::x11::monitors(&conn, root).ok().map(|m| crate::x11::monitor_at(&m, p)));
+            let monitor = crate::x11::pointer(&conn, root).ok().and_then(|p| crate::x11::monitors(&conn, root).ok().map(|m| crate::x11::monitor_at(&m, p)));
             Some((xres, monitor))
         })
         .unwrap_or_default();
@@ -173,10 +171,7 @@ impl State {
 
     fn theme(&self) -> Theme {
         let c = self.colors;
-        Theme::custom(
-            "pock",
-            iced::theme::Palette { background: c.bg, text: c.fg, primary: c.accent, success: c.accent, warning: c.accent, danger: c.accent },
-        )
+        Theme::custom("pock", iced::theme::Palette { background: c.bg, text: c.fg, primary: c.accent, success: c.accent, warning: c.accent, danger: c.accent })
     }
 
     fn search(&mut self, text: String) {
@@ -309,34 +304,28 @@ impl State {
 
     fn view(&self) -> Element<'_, Msg> {
         let c = self.colors;
-        let search = text_input("search your history", self.archive.query_text())
-            .id(SEARCH)
-            .on_input(Msg::Query)
-            .size(self.size)
-            .padding(Padding::from([8, 12]))
-            .style(move |_, status| text_input::Style {
-                background: Background::Color(Color { a: 0.04, ..c.fg }),
-                border: Border {
-                    color: if matches!(status, text_input::Status::Focused { .. }) { c.accent } else { c.border },
-                    width: 1.0,
-                    radius: 8.0.into(),
+        let search =
+            text_input("search your history", self.archive.query_text()).id(SEARCH).on_input(Msg::Query).size(self.size).padding(Padding::from([8, 12])).style(
+                move |_, status| text_input::Style {
+                    background: Background::Color(Color { a: 0.04, ..c.fg }),
+                    border: Border {
+                        color: if matches!(status, text_input::Status::Focused { .. }) { c.accent } else { c.border },
+                        width: 1.0,
+                        radius: 8.0.into(),
+                    },
+                    icon: c.dim,
+                    placeholder: c.dim,
+                    value: c.fg,
+                    selection: Color { a: 0.35, ..c.accent },
                 },
-                icon: c.dim,
-                placeholder: c.dim,
-                value: c.fg,
-                selection: Color { a: 0.35, ..c.accent },
-            });
+            );
         let top = container(row![search, self.label(self.archive.count_label(), c.dim).size(self.size * 0.9)].spacing(16).align_y(iced::Center))
             .padding(Padding::from([0, PAD]))
             .height(TOP)
             .align_y(iced::Center);
         let divider = rule::vertical(1).style(move |_| rule::Style { color: c.border, radius: 0.0.into(), fill_mode: rule::FillMode::Full, snap: true });
-        let body = row![
-            container(self.list()).width(Length::FillPortion(4)),
-            divider,
-            container(self.detail()).width(Length::FillPortion(5)),
-        ]
-        .height(Length::Fill);
+        let body =
+            row![container(self.list()).width(Length::FillPortion(4)), divider, container(self.detail()).width(Length::FillPortion(5)),].height(Length::Fill);
         container(column![top, self.line(), body, self.line(), self.footer()])
             .style(move |_| container::Style { background: Some(Background::Color(c.bg)), text_color: Some(c.fg), ..Default::default() })
             .width(Length::Fill)
@@ -351,9 +340,9 @@ impl State {
             Some(n) => self.label(n.to_string(), c.accent).size(small).into(),
             None => {
                 let keys = [("j k", "move"), ("/", "search"), ("s", "star"), ("y", "copy"), ("d", "delete"), ("u", "undo"), ("esc", "close")];
-                row(keys.into_iter().map(|(k, what)| {
-                    row![self.label(k, c.accent).size(small).font(self.bold()), self.label(what, c.dim).size(small)].spacing(6).into()
-                }))
+                row(keys
+                    .into_iter()
+                    .map(|(k, what)| row![self.label(k, c.accent).size(small).font(self.bold()), self.label(what, c.dim).size(small)].spacing(6).into()))
                 .spacing(20)
                 .into()
             }
@@ -424,13 +413,10 @@ impl State {
             let sep = if lang::is_rtl(&t.target_lang) { "\u{060C} " } else { ", " };
             let lines = t.dictionary.iter().take(4).map(|g| {
                 let words: Vec<&str> = g.entries.iter().take(6).map(|w| w.word.as_str()).collect();
-                row![
-                    container(self.label(g.pos.clone(), c.accent).size(self.size * 0.85)).width(72),
-                    side(self.label(words.join(sep), c.fg), &t.source_lang),
-                ]
-                .spacing(12)
-                .align_y(iced::Center)
-                .into()
+                row![container(self.label(g.pos.clone(), c.accent).size(self.size * 0.85)).width(72), side(self.label(words.join(sep), c.fg), &t.source_lang),]
+                    .spacing(12)
+                    .align_y(iced::Center)
+                    .into()
             });
             col = col.push(self.line()).push(column(lines).spacing(8));
         }
@@ -443,7 +429,11 @@ impl State {
             pair.push_str(&format!("  \u{00B7}  {}", t.engine));
         }
         let times = if e.use_count == 1 { "used once".to_string() } else { format!("used {} times", e.use_count) };
-        let mut meta = column![self.label(pair, c.dim).size(self.size * 0.85), self.label(format!("{times}  \u{00B7}  last on {}", day(e.last_used)), c.dim).size(self.size * 0.85)].spacing(4);
+        let mut meta = column![
+            self.label(pair, c.dim).size(self.size * 0.85),
+            self.label(format!("{times}  \u{00B7}  last on {}", day(e.last_used)), c.dim).size(self.size * 0.85)
+        ]
+        .spacing(4);
         if e.starred {
             meta = meta.push(self.label("\u{2605} starred", c.accent).size(self.size * 0.85));
         }

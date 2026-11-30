@@ -57,11 +57,7 @@ pub fn fetch_google(url: &str, chunk: &str, lang: &str, timeout: Duration) -> Re
     if status != 200 {
         return Err(SpeechError::Network(format!("HTTP {status}")));
     }
-    resp.body_mut()
-        .with_config()
-        .limit(16 * 1024 * 1024)
-        .read_to_vec()
-        .map_err(|e| SpeechError::Network(e.to_string()))
+    resp.body_mut().with_config().limit(16 * 1024 * 1024).read_to_vec().map_err(|e| SpeechError::Network(e.to_string()))
 }
 
 #[derive(Default)]
@@ -136,12 +132,7 @@ impl Speaker {
     }
 
     fn start_espeak(&self, text: &str, lang: &str, generation: u64) -> Result<(), SpeechError> {
-        let child = Command::new("espeak-ng")
-            .args(espeak_args(text, lang))
-            .stdin(Stdio::null())
-            .stdout(Stdio::null())
-            .stderr(Stdio::null())
-            .spawn();
+        let child = Command::new("espeak-ng").args(espeak_args(text, lang)).stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).spawn();
         let child = match child {
             Ok(c) => c,
             Err(e) => {
@@ -329,10 +320,7 @@ mod tests {
 
     #[test]
     fn speak_empty_is_error() {
-        assert!(matches!(
-            Speaker::new(SpeechProvider::Google, Duration::from_secs(1)).speak("  ", "en"),
-            Err(SpeechError::Empty)
-        ));
+        assert!(matches!(Speaker::new(SpeechProvider::Google, Duration::from_secs(1)).speak("  ", "en"), Err(SpeechError::Empty)));
     }
 
     #[test]

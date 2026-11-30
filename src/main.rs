@@ -8,9 +8,9 @@ use pock::cli::{AnkiCommand, Cli, Command, ExportFormat, HistoryArgs, HistoryCom
 use pock::config::{self, Config};
 use pock::engine;
 use pock::history::{Query, Store};
-use pock::output::HistoryFormat;
 use pock::ipc::{self, IpcError, Request, Response};
 use pock::lang;
+use pock::output::HistoryFormat;
 
 fn main() -> ExitCode {
     let cli = Cli::parse();
@@ -249,10 +249,7 @@ fn run_history(args: HistoryArgs, out: &mut dyn Write) -> Result<(), AppError> {
 
 fn write_langs(json: bool, out: &mut dyn Write) -> std::io::Result<()> {
     if json {
-        let list: Vec<serde_json::Value> = lang::all()
-            .iter()
-            .map(|l| serde_json::json!({ "code": l.code, "name": l.name, "rtl": l.rtl }))
-            .collect();
+        let list: Vec<serde_json::Value> = lang::all().iter().map(|l| serde_json::json!({ "code": l.code, "name": l.name, "rtl": l.rtl })).collect();
         writeln!(out, "{}", serde_json::Value::Array(list))
     } else {
         for l in lang::all() {

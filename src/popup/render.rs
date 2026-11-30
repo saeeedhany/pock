@@ -157,16 +157,15 @@ impl Renderer {
             Phase::Ready(t) => Some(t.as_ref()),
             _ => None,
         };
-        let source_lang = ready
-            .map(|t| t.source_lang.clone())
-            .filter(|s| !s.is_empty())
-            .or_else(|| popup.source.clone())
-            .or_else(|| lang::detect(&popup.source_text));
+        let source_lang =
+            ready.map(|t| t.source_lang.clone()).filter(|s| !s.is_empty()).or_else(|| popup.source.clone()).or_else(|| lang::detect(&popup.source_text));
         let target_lang = ready.map(|t| t.target_lang.clone()).or_else(|| popup.target.clone());
 
         let header_left = format!(
             "{}  \u{2192}  {}",
-            source_lang.as_deref().map_or_else(|| if matches!(popup.phase, Phase::Loading | Phase::Reading) { "Detecting".to_string() } else { "Auto".to_string() }, lang_name),
+            source_lang
+                .as_deref()
+                .map_or_else(|| if matches!(popup.phase, Phase::Loading | Phase::Reading) { "Detecting".to_string() } else { "Auto".to_string() }, lang_name),
             target_lang.as_deref().map_or_else(|| "Auto".to_string(), lang_name)
         );
         let small = (fs * 0.8).max(6.0);
@@ -244,7 +243,8 @@ impl Renderer {
                 Phase::Failed(message) => {
                     let b = self.block(message, &style(fs, theme.foreground, Align::Left));
                     span = push(&mut items, &mut y, b, 4.0);
-                    let hint = if popup.source_text.is_empty() { format!("Press {} to type the text", keys.edit) } else { format!("Press {} to retry", keys.retry) };
+                    let hint =
+                        if popup.source_text.is_empty() { format!("Press {} to type the text", keys.edit) } else { format!("Press {} to retry", keys.retry) };
                     let b = self.block(&hint, &style(fs * 0.9, theme.dim, Align::Left));
                     push(&mut items, &mut y, b, 4.0);
                 }
@@ -280,7 +280,10 @@ impl Renderer {
                             push(&mut items, &mut y, b, 2.0);
                             for e in &g.entries {
                                 let reverse = if e.reverse.is_empty() { String::new() } else { format!("  {}", e.reverse.join(", ")) };
-                                let b = self.rich(&[(e.word.as_str(), theme.foreground), (reverse.as_str(), theme.dim)], &style(fs * 0.9, theme.foreground, target_align));
+                                let b = self.rich(
+                                    &[(e.word.as_str(), theme.foreground), (reverse.as_str(), theme.dim)],
+                                    &style(fs * 0.9, theme.foreground, target_align),
+                                );
                                 push(&mut items, &mut y, b, 1.0);
                             }
                             y += 6.0;
@@ -547,7 +550,22 @@ mod tests {
     }
 
     fn popup(source: &str, phase: Phase) -> Popup {
-        Popup { id: 1, source_text: source.into(), source: None, target: None, phase, expanded: false, picker: None, scroll: 0.0, notice: None, pinned: false, origin: crate::history::Origin::Popup, edit: None, starred: false, truncated: false }
+        Popup {
+            id: 1,
+            source_text: source.into(),
+            source: None,
+            target: None,
+            phase,
+            expanded: false,
+            picker: None,
+            scroll: 0.0,
+            notice: None,
+            pinned: false,
+            origin: crate::history::Origin::Popup,
+            edit: None,
+            starred: false,
+            truncated: false,
+        }
     }
 
     fn ready(source: &str, text: &str, sl: &str, tl: &str) -> Popup {
@@ -762,7 +780,10 @@ mod tests {
         if let Phase::Ready(tr) = &mut rich.phase {
             tr.dictionary = vec![DictGroup {
                 pos: "verb".into(),
-                entries: ["ركض", "جري", "شغل"].iter().map(|w| DictEntry { word: w.to_string(), reverse: vec!["run".into(), "race".into()], score: 0.1 }).collect(),
+                entries: ["ركض", "جري", "شغل"]
+                    .iter()
+                    .map(|w| DictEntry { word: w.to_string(), reverse: vec!["run".into(), "race".into()], score: 0.1 })
+                    .collect(),
             }];
         }
         let h0 = draw(&mut r, &c, &t, &plain, 900, true).content_height;
@@ -807,8 +828,17 @@ mod tests {
         if let Phase::Ready(t) = &mut en.phase {
             t.target_translit = Some("yajri".into());
             t.dictionary = vec![
-                DictGroup { pos: "verb".into(), entries: ["شغل", "ركض", "ترشح", "جري", "سحب", "أدار", "هرول"].iter().map(|w| DictEntry { word: w.to_string(), reverse: vec!["run".into(), "race".into()], score: 0.1 }).collect() },
-                DictGroup { pos: "noun".into(), entries: ["جولة", "تشغيل", "ركض"].iter().map(|w| DictEntry { word: w.to_string(), reverse: vec!["run".into()], score: 0.1 }).collect() },
+                DictGroup {
+                    pos: "verb".into(),
+                    entries: ["شغل", "ركض", "ترشح", "جري", "سحب", "أدار", "هرول"]
+                        .iter()
+                        .map(|w| DictEntry { word: w.to_string(), reverse: vec!["run".into(), "race".into()], score: 0.1 })
+                        .collect(),
+                },
+                DictGroup {
+                    pos: "noun".into(),
+                    entries: ["جولة", "تشغيل", "ركض"].iter().map(|w| DictEntry { word: w.to_string(), reverse: vec!["run".into()], score: 0.1 }).collect(),
+                },
             ];
         }
         let ar = ready("الجو جميل اليوم، هيا نتمشى قليلا", "The weather is nice today, let's take a little walk", "ar", "en");
@@ -830,7 +860,19 @@ mod tests {
         }
         let mut starred_pinned = starred.clone();
         starred_pinned.pinned = true;
-        for (name, p) in [("en_ar", &en), ("ar_en", &ar), ("picker", &picker), ("pinned", &pinned), ("failed", &failed), ("reading", &reading), ("editing", &editing), ("editing_ar", &editing_ar), ("no_text", &no_text), ("starred", &starred), ("starred_pinned", &starred_pinned)] {
+        for (name, p) in [
+            ("en_ar", &en),
+            ("ar_en", &ar),
+            ("picker", &picker),
+            ("pinned", &pinned),
+            ("failed", &failed),
+            ("reading", &reading),
+            ("editing", &editing),
+            ("editing_ar", &editing_ar),
+            ("no_text", &no_text),
+            ("starred", &starred),
+            ("starred_pinned", &starred_pinned),
+        ] {
             r.render(p, &theme, &config.popup, &config.keys, 700, true).pixmap.save_png(dir.join(format!("{name}.png"))).unwrap();
         }
         let mut expanded = en.clone();
@@ -838,5 +880,4 @@ mod tests {
         config.popup.width = 460;
         r.render(&expanded, &theme, &config.popup, &config.keys, 700, true).pixmap.save_png(dir.join("expanded.png")).unwrap();
     }
-
 }

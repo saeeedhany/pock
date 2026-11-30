@@ -1,7 +1,7 @@
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
 use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use x11rb::connection::Connection;
@@ -16,8 +16,8 @@ use crate::history::Store;
 use crate::ipc::{Request, Response, Server};
 use crate::model::Translation;
 use crate::ocr::{self, Region};
-use crate::popup::render::{Frame, Renderer, hit, to_bgra};
 use crate::popup::motion::Motion;
+use crate::popup::render::{Frame, Renderer, hit, to_bgra};
 use crate::popup::{Action, Controller, Effect, NO_TEXT, PickerInput, SCROLL_STEP};
 use crate::route;
 use crate::speech::Speaker;
@@ -138,11 +138,7 @@ fn load_settings(conn: &RustConnection, root: Window, atoms: &Atoms, path: &Path
     let env_lang = std::env::var("LANG").ok();
     let config = config::load(path, env_lang.as_deref())?;
     let xres = theme::xresources(&x11::resource_text(conn, root, atoms));
-    let wal = if config.theme.pywal {
-        std::fs::read_to_string(theme::pywal_path()).ok().and_then(|j| theme::pywal(&j))
-    } else {
-        None
-    };
+    let wal = if config.theme.pywal { std::fs::read_to_string(theme::pywal_path()).ok().and_then(|j| theme::pywal(&j)) } else { None };
     let theme = theme::resolve(&config.colors, &xres, wal.as_ref());
     let bindings = Bindings::from_config(&config.keys).map_err(DaemonError::Other)?;
     for w in bindings.warnings() {

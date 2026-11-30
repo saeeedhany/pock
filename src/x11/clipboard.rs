@@ -1,5 +1,7 @@
 use x11rb::connection::Connection;
-use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, EventMask, PropMode, SELECTION_NOTIFY_EVENT, SelectionClearEvent, SelectionNotifyEvent, SelectionRequestEvent, Window};
+use x11rb::protocol::xproto::{
+    AtomEnum, ConnectionExt as _, EventMask, PropMode, SELECTION_NOTIFY_EVENT, SelectionClearEvent, SelectionNotifyEvent, SelectionRequestEvent, Window,
+};
 use x11rb::wrapper::ConnectionExt as _;
 
 use crate::x11::{Atoms, X11Error};
@@ -26,7 +28,13 @@ impl Clipboard {
         let served = match &self.text {
             Some(_) if ev.selection != atoms.CLIPBOARD => false,
             Some(_) if ev.target == atoms.TARGETS => {
-                conn.change_property32(PropMode::REPLACE, ev.requestor, property, AtomEnum::ATOM, &[atoms.TARGETS, atoms.UTF8_STRING, atoms.STRING, atoms.TEXT])?;
+                conn.change_property32(
+                    PropMode::REPLACE,
+                    ev.requestor,
+                    property,
+                    AtomEnum::ATOM,
+                    &[atoms.TARGETS, atoms.UTF8_STRING, atoms.STRING, atoms.TEXT],
+                )?;
                 true
             }
             Some(text) if ev.target == atoms.UTF8_STRING || ev.target == atoms.TEXT => {

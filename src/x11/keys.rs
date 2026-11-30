@@ -492,5 +492,4 @@ mod tests {
         k.popup = "hyper+t".into();
         assert!(Bindings::from_config(&k).unwrap_err().contains("keys.popup"));
     }
-
 }

@@ -258,11 +258,7 @@ impl Store {
     }
 
     pub fn get(&self, id: i64) -> Result<Option<Entry>, HistoryError> {
-        self.conn
-            .query_row(&format!("SELECT {COLUMNS} FROM entries e WHERE id = ?1"), params![id], Store::entry)
-            .optional()?
-            .map(Store::finish)
-            .transpose()
+        self.conn.query_row(&format!("SELECT {COLUMNS} FROM entries e WHERE id = ?1"), params![id], Store::entry).optional()?.map(Store::finish).transpose()
     }
 
     pub fn search(&self, q: &Query) -> Result<Vec<Entry>, HistoryError> {
@@ -271,9 +267,7 @@ impl Store {
         let fts = q.text.as_deref().and_then(fts_query);
         match &fts {
             Some(m) => {
-                sql.push_str(&format!(
-                    "SELECT {COLUMNS} FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid WHERE entries_fts MATCH ?"
-                ));
+                sql.push_str(&format!("SELECT {COLUMNS} FROM entries_fts JOIN entries e ON e.id = entries_fts.rowid WHERE entries_fts MATCH ?"));
                 args.push(SqlValue::Text(m.clone()));
             }
             None => sql.push_str(&format!("SELECT {COLUMNS} FROM entries e WHERE 1 = 1")),
@@ -323,7 +317,6 @@ impl Store {
         Ok(self.conn.execute("DELETE FROM entries", [])?)
     }
 }
-
 
 pub fn star(store: Option<&Store>, enabled: bool, t: &Translation, on: bool) -> (bool, String) {
     if !enabled {
@@ -626,5 +619,4 @@ mod tests {
         s.record(&tr("hello", "ﻣﺮﺣﺒﺎ", "en", "ar"), Origin::Cli, 1).unwrap();
         assert_eq!(s.search(&text_query("مرحبا")).unwrap().len(), 1);
     }
-
 }

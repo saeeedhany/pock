@@ -281,21 +281,15 @@ pub fn detect(text: &str) -> Option<String> {
 }
 
 static ENGLISH_WORDS: &[&str] = &[
-    "the", "and", "of", "with", "from", "are", "were", "been", "does", "did", "have", "has", "had", "would",
-    "could", "should", "not", "yes", "you", "she", "they", "my", "your", "his", "its", "our", "their", "this",
-    "that", "these", "those", "what", "which", "who", "how", "why", "when", "where", "there", "here", "if",
-    "then", "just", "very", "some", "any", "about", "into", "hello", "thanks", "please", "it", "can", "we",
-    "is", "to", "be", "for",
+    "the", "and", "of", "with", "from", "are", "were", "been", "does", "did", "have", "has", "had", "would", "could", "should", "not", "yes", "you", "she",
+    "they", "my", "your", "his", "its", "our", "their", "this", "that", "these", "those", "what", "which", "who", "how", "why", "when", "where", "there",
+    "here", "if", "then", "just", "very", "some", "any", "about", "into", "hello", "thanks", "please", "it", "can", "we", "is", "to", "be", "for",
 ];
 
 static AMBIGUOUS: &[&str] = &["is", "to", "be", "for", "it", "can", "we", "here"];
 
 fn looks_english(text: &str) -> bool {
-    let words: Vec<String> = text
-        .split(|c: char| !c.is_alphabetic() && c != '\'')
-        .filter(|w| !w.is_empty())
-        .map(|w| w.to_lowercase())
-        .collect();
+    let words: Vec<String> = text.split(|c: char| !c.is_alphabetic() && c != '\'').filter(|w| !w.is_empty()).map(|w| w.to_lowercase()).collect();
     if words.is_empty() {
         return false;
     }
@@ -357,5 +351,4 @@ mod tests {
         assert_eq!(detect("hello").as_deref(), Some("en"));
         assert_eq!(detect("The weather is nice today.").as_deref(), Some("en"));
     }
-
 }

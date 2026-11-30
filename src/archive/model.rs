@@ -237,7 +237,13 @@ mod tests {
             first_used: id,
             last_used: id,
             use_count: 1,
-            translation: Translation { source_text: source.into(), text: text.into(), source_lang: "en".into(), target_lang: "ar".into(), ..Default::default() },
+            translation: Translation {
+                source_text: source.into(),
+                text: text.into(),
+                source_lang: "en".into(),
+                target_lang: "ar".into(),
+                ..Default::default()
+            },
         }
     }
 

@@ -107,7 +107,6 @@ fn display_name(name: &str) -> String {
 
 impl std::error::Error for ChainError {}
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -126,11 +125,7 @@ mod tests {
         }
         fn translate(&self, req: &Request) -> Result<Translation, EngineError> {
             self.calls.fetch_add(1, Ordering::SeqCst);
-            self.result.clone().map(|_| Translation {
-                text: req.text.to_uppercase(),
-                engine: self.name.to_string(),
-                ..Default::default()
-            })
+            self.result.clone().map(|_| Translation { text: req.text.to_uppercase(), engine: self.name.to_string(), ..Default::default() })
         }
     }
 

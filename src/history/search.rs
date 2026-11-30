@@ -91,5 +91,4 @@ mod tests {
         assert_eq!(normalize("کتاب یک"), normalize("كتاب يك"));
         assert_eq!(normalize("مسئول"), normalize("مسؤول"));
     }
-
 }

@@ -38,11 +38,7 @@ pub fn parse_color(s: &str) -> Option<Color> {
 }
 
 pub fn xresources(text: &str) -> HashMap<String, String> {
-    text.lines()
-        .filter_map(|line| line.split_once(':'))
-        .map(|(k, v)| (k.trim().to_string(), v.trim().to_string()))
-        .filter(|(k, _)| !k.is_empty())
-        .collect()
+    text.lines().filter_map(|line| line.split_once(':')).map(|(k, v)| (k.trim().to_string(), v.trim().to_string())).filter(|(k, _)| !k.is_empty()).collect()
 }
 
 pub fn pywal(json: &str) -> Option<HashMap<&'static str, String>> {
@@ -67,13 +63,7 @@ pub fn pywal_path() -> PathBuf {
     crate::config::xdg_dir("XDG_CACHE_HOME", ".cache").join("wal").join("colors.json")
 }
 
-const DEFAULTS: [(&str, &str); 5] = [
-    ("background", "#1e1f22"),
-    ("foreground", "#e6e6e6"),
-    ("dim", "#9a9a9a"),
-    ("accent", "#7aa2f7"),
-    ("border", "#3a3c40"),
-];
+const DEFAULTS: [(&str, &str); 5] = [("background", "#1e1f22"), ("foreground", "#e6e6e6"), ("dim", "#9a9a9a"), ("accent", "#7aa2f7"), ("border", "#3a3c40")];
 
 fn generic_key(role: &str) -> &'static str {
     match role {
@@ -93,17 +83,12 @@ pub fn resolve(colors: &ColorConfig, xres: &HashMap<String, String>, wal: Option
         _ => colors.border.clone(),
     };
     let pick = |role: &str, fallback: &str| -> Color {
-        [
-            configured(role),
-            xres.get(&format!("pock.{role}")).cloned(),
-            wal.and_then(|w| w.get(role).cloned()),
-            xres.get(generic_key(role)).cloned(),
-        ]
-        .into_iter()
-        .flatten()
-        .find_map(|v| parse_color(&v))
-        .or_else(|| parse_color(fallback))
-        .unwrap_or(Color { r: 0, g: 0, b: 0, a: 255 })
+        [configured(role), xres.get(&format!("pock.{role}")).cloned(), wal.and_then(|w| w.get(role).cloned()), xres.get(generic_key(role)).cloned()]
+            .into_iter()
+            .flatten()
+            .find_map(|v| parse_color(&v))
+            .or_else(|| parse_color(fallback))
+            .unwrap_or(Color { r: 0, g: 0, b: 0, a: 255 })
     };
     let [bg, fg, dim, accent, border] = DEFAULTS.map(|(role, fallback)| pick(role, fallback));
     Theme { background: bg, foreground: fg, dim, accent, border }

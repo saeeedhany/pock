@@ -3,7 +3,8 @@ use std::time::Duration;
 use x11rb::connection::Connection;
 use x11rb::protocol::xinput::{self, ConnectionExt as _, XIEventMask};
 use x11rb::protocol::xproto::{
-    AtomEnum, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, GrabMode, GrabStatus, ImageFormat, PropMode, StackMode, VisualClass, Window, WindowClass,
+    AtomEnum, ColormapAlloc, ConfigureWindowAux, ConnectionExt as _, CreateGCAux, CreateWindowAux, EventMask, GrabMode, GrabStatus, ImageFormat, PropMode,
+    StackMode, VisualClass, Window, WindowClass,
 };
 use x11rb::wrapper::ConnectionExt as _;
 
@@ -45,12 +46,7 @@ impl PopupWindow {
         let s = &conn.setup().roots[screen];
         let root = s.root;
         let argb_visual = if argb {
-            s.allowed_depths
-                .iter()
-                .filter(|d| d.depth == 32)
-                .flat_map(|d| d.visuals.iter())
-                .find(|v| v.class == VisualClass::TRUE_COLOR)
-                .map(|v| v.visual_id)
+            s.allowed_depths.iter().filter(|d| d.depth == 32).flat_map(|d| d.visuals.iter()).find(|v| v.class == VisualClass::TRUE_COLOR).map(|v| v.visual_id)
         } else {
             None
         };
@@ -84,10 +80,7 @@ impl PopupWindow {
     }
 
     pub fn show(&mut self, conn: &impl Connection, x: i16, y: i16, w: u16, h: u16) -> Result<(), X11Error> {
-        conn.configure_window(
-            self.id,
-            &ConfigureWindowAux::new().x(x as i32).y(y as i32).width(w as u32).height(h as u32).stack_mode(StackMode::ABOVE),
-        )?;
+        conn.configure_window(self.id, &ConfigureWindowAux::new().x(x as i32).y(y as i32).width(w as u32).height(h as u32).stack_mode(StackMode::ABOVE))?;
         if !self.visible {
             conn.map_window(self.id)?;
         }

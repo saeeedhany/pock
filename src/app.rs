@@ -41,9 +41,7 @@ pub enum AppError {
 }
 
 pub fn language_flag(value: &str) -> Result<String, AppError> {
-    lang::normalize(value)
-        .map(str::to_string)
-        .ok_or_else(|| AppError::Input(format!("unknown language: {value} (see pock langs)")))
+    lang::normalize(value).map(str::to_string).ok_or_else(|| AppError::Input(format!("unknown language: {value} (see pock langs)")))
 }
 
 fn nothing() -> AppError {
@@ -52,7 +50,9 @@ fn nothing() -> AppError {
 
 fn translate_one(text: &str, opts: &TranslateOpts, ctx: &Ctx, err: &mut dyn Write) -> Result<crate::model::Translation, AppError> {
     let from_history = match ctx.store {
-        Some(store) if !opts.fresh && ctx.config.history.enabled => route::saved(store, text, opts.source.as_deref(), opts.target.as_deref(), &ctx.config.languages),
+        Some(store) if !opts.fresh && ctx.config.history.enabled => {
+            route::saved(store, text, opts.source.as_deref(), opts.target.as_deref(), &ctx.config.languages)
+        }
         _ => None,
     };
     let t = match from_history {
@@ -135,8 +135,7 @@ pub fn history_clear(yes: bool, store: &Store, out: &mut dyn Write) -> Result<()
 
 pub fn parse_day(value: &str, end_of_day: bool) -> Result<i64, AppError> {
     let format = time::macros::format_description!("[year]-[month]-[day]");
-    let date = time::Date::parse(value.trim(), &format)
-        .map_err(|_| AppError::Input(format!("invalid date: {value} (use YYYY-MM-DD)")))?;
+    let date = time::Date::parse(value.trim(), &format).map_err(|_| AppError::Input(format!("invalid date: {value} (use YYYY-MM-DD)")))?;
     let clock = if end_of_day { time::Time::from_hms(23, 59, 59).unwrap_or(time::Time::MIDNIGHT) } else { time::Time::MIDNIGHT };
     let offset = time::UtcOffset::current_local_offset().unwrap_or(time::UtcOffset::UTC);
     Ok(time::PrimitiveDateTime::new(date, clock).assume_offset(offset).unix_timestamp())
@@ -209,7 +208,14 @@ mod tests {
     #[test]
     fn saved_answer_skips_the_engines() {
         let s = setup(false);
-        let t = Translation { source_text: "hello".into(), text: "أهلا".into(), source_lang: "en".into(), target_lang: "ar".into(), engine: "google".into(), ..Default::default() };
+        let t = Translation {
+            source_text: "hello".into(),
+            text: "أهلا".into(),
+            source_lang: "en".into(),
+            target_lang: "ar".into(),
+            engine: "google".into(),
+            ..Default::default()
+        };
         s.store.record(&t, Origin::Cli, 5).unwrap();
         let (r, out, _) = run(&s, "hello", &opts());
         r.unwrap();
@@ -221,7 +227,14 @@ mod tests {
     #[test]
     fn fresh_asks_the_engines() {
         let s = setup(false);
-        let t = Translation { source_text: "hello".into(), text: "أهلا".into(), source_lang: "en".into(), target_lang: "ar".into(), engine: "google".into(), ..Default::default() };
+        let t = Translation {
+            source_text: "hello".into(),
+            text: "أهلا".into(),
+            source_lang: "en".into(),
+            target_lang: "ar".into(),
+            engine: "google".into(),
+            ..Default::default()
+        };
         s.store.record(&t, Origin::Cli, 5).unwrap();
         let (r, out, _) = run(&s, "hello", &TranslateOpts { fresh: true, ..opts() });
         r.unwrap();
@@ -233,7 +246,14 @@ mod tests {
     fn history_off_never_reads() {
         let mut s = setup(false);
         s.config.history.enabled = false;
-        let t = Translation { source_text: "hello".into(), text: "أهلا".into(), source_lang: "en".into(), target_lang: "ar".into(), engine: "google".into(), ..Default::default() };
+        let t = Translation {
+            source_text: "hello".into(),
+            text: "أهلا".into(),
+            source_lang: "en".into(),
+            target_lang: "ar".into(),
+            engine: "google".into(),
+            ..Default::default()
+        };
         s.store.record(&t, Origin::Cli, 5).unwrap();
         run(&s, "hello", &opts()).0.unwrap();
         assert_eq!(*s.inputs.lock().unwrap(), vec!["hello"]);

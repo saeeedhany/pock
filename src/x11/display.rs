@@ -42,12 +42,7 @@ pub fn monitor_at(monitors: &[Monitor], p: (i16, i16)) -> Monitor {
         let (x, y) = (p.0 as i32, p.1 as i32);
         x >= m.x as i32 && x < m.x as i32 + m.w as i32 && y >= m.y as i32 && y < m.y as i32 + m.h as i32
     };
-    monitors
-        .iter()
-        .find(inside)
-        .or_else(|| monitors.first())
-        .copied()
-        .unwrap_or(Monitor { x: 0, y: 0, w: 1920, h: 1080 })
+    monitors.iter().find(inside).or_else(|| monitors.first()).copied().unwrap_or(Monitor { x: 0, y: 0, w: 1920, h: 1080 })
 }
 
 pub fn monitors(conn: &impl Connection, root: Window) -> Result<Vec<Monitor>, X11Error> {

@@ -20,10 +20,7 @@ impl Cooldowns {
 
     fn read(&self) -> BTreeMap<String, u64> {
         let text = std::fs::read_to_string(&self.path).unwrap_or_default();
-        text.lines()
-            .filter_map(|l| l.split_once(' '))
-            .filter_map(|(name, until)| until.trim().parse().ok().map(|u| (name.to_string(), u)))
-            .collect()
+        text.lines().filter_map(|l| l.split_once(' ')).filter_map(|(name, until)| until.trim().parse().ok().map(|u| (name.to_string(), u))).collect()
     }
 
     fn write(&self, map: &BTreeMap<String, u64>) {

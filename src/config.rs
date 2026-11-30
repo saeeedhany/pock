@@ -243,12 +243,7 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
     let primary = env_lang.and_then(lang::normalize).unwrap_or("en").to_string();
     Config {
         languages: Languages { secondary: default_secondary(&primary), primary },
-        engines: Engines {
-            order: ENGINE_NAMES.iter().map(|s| s.to_string()).collect(),
-            timeout_ms: 4000,
-            mymemory_email: None,
-            google_url: None,
-        },
+        engines: Engines { order: ENGINE_NAMES.iter().map(|s| s.to_string()).collect(), timeout_ms: 4000, mymemory_email: None, google_url: None },
         history: HistoryConfig { enabled: true },
         popup: PopupConfig {
             font: "Noto Sans".into(),
@@ -269,9 +264,7 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
 }
 
 fn language(value: &str, key: &str) -> Result<String, ConfigError> {
-    lang::normalize(value)
-        .map(str::to_string)
-        .ok_or_else(|| ConfigError::Invalid(format!("unknown language \"{value}\" in {key}")))
+    lang::normalize(value).map(str::to_string).ok_or_else(|| ConfigError::Invalid(format!("unknown language \"{value}\" in {key}")))
 }
 
 pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> {
@@ -284,8 +277,7 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
             config.languages.secondary = default_secondary(&config.languages.primary);
         }
         if let Some(s) = l.secondary {
-            config.languages.secondary =
-                if s.trim().is_empty() { None } else { Some(language(&s, "languages.secondary")?) };
+            config.languages.secondary = if s.trim().is_empty() { None } else { Some(language(&s, "languages.secondary")?) };
         }
         if config.languages.secondary.as_deref() == Some(config.languages.primary.as_str()) {
             config.languages.secondary = None;
@@ -299,10 +291,7 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
             }
             for name in &order {
                 if !ENGINE_NAMES.contains(&name.as_str()) {
-                    return Err(ConfigError::Invalid(format!(
-                        "unknown engine \"{name}\" in engines.order (available: {})",
-                        ENGINE_NAMES.join(", ")
-                    )));
+                    return Err(ConfigError::Invalid(format!("unknown engine \"{name}\" in engines.order (available: {})", ENGINE_NAMES.join(", "))));
                 }
             }
             config.engines.order = order;
@@ -629,5 +618,4 @@ mod tests {
             assert!(parse(bad, None).is_err(), "{bad}");
         }
     }
-
 }

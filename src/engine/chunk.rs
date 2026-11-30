@@ -65,7 +65,6 @@ pub fn join(sources: &[&str], translations: &[String]) -> String {
     out
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -120,5 +119,4 @@ mod tests {
         assert_eq!(split("Para one.\n\nPara two.", 10), vec!["Para one.\n", "\nPara two."]);
         assert_eq!(join(&["Para one.\n", "\nPara two."], &["A.".into(), "B.".into()]), "A.\n\nB.");
     }
-
 }

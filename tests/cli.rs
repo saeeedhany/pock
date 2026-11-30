@@ -206,11 +206,8 @@ fn rate_limited_google_is_remembered_in_the_state_folder() {
     });
     let d = tempfile::tempdir().unwrap();
     std::fs::create_dir_all(d.path().join("config/pock")).unwrap();
-    std::fs::write(
-        d.path().join("config/pock/config.toml"),
-        format!("[engines]\norder = [\"google\"]\ngoogle_url = \"http://{addr}/translate_a/single\"\n"),
-    )
-    .unwrap();
+    std::fs::write(d.path().join("config/pock/config.toml"), format!("[engines]\norder = [\"google\"]\ngoogle_url = \"http://{addr}/translate_a/single\"\n"))
+        .unwrap();
     pock(&d).args(["translate", "--no-history", "hello"]).assert().failure();
     let state = std::fs::read_to_string(d.path().join("state/pock/cooldown")).unwrap_or_default();
     assert!(state.starts_with("google "), "cooldown file: {state:?}");
@@ -231,7 +228,10 @@ fn anki_server(reply: fn(&str) -> &'static str) -> String {
                 got.extend_from_slice(&buf[..n]);
                 let text = String::from_utf8_lossy(&got).to_string();
                 if let Some(end) = text.find("\r\n\r\n") {
-                    let len = text[..end].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok())).unwrap_or(0);
+                    let len = text[..end]
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").and_then(|v| v.trim().parse::<usize>().ok()))
+                        .unwrap_or(0);
                     if got.len() >= end + 4 + len {
                         break;
                     }
@@ -304,11 +304,7 @@ fn anki_status_when_open() {
 #[test]
 fn anki_off_says_how_to_turn_it_on() {
     let d = tempfile::tempdir().unwrap();
-    pock(&d)
-        .args(["anki", "sync"])
-        .assert()
-        .failure()
-        .stderr("pock: Anki support is off; set enabled = true under [anki] in ~/.config/pock/config.toml\n");
+    pock(&d).args(["anki", "sync"]).assert().failure().stderr("pock: Anki support is off; set enabled = true under [anki] in ~/.config/pock/config.toml\n");
 }
 
 fn refusing_anki() -> String {

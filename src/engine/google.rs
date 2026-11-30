@@ -157,18 +157,14 @@ pub fn parse(body: &str, source_text: &str, target: &str) -> Result<Translation,
             pos: str_of(g, "pos").unwrap_or_default(),
             items: array(g, "entry")
                 .iter()
-                .filter_map(|e| {
-                    str_of(e, "gloss").map(|gloss| Definition { gloss, example: non_empty(str_of(e, "example")) })
-                })
+                .filter_map(|e| str_of(e, "gloss").map(|gloss| Definition { gloss, example: non_empty(str_of(e, "example")) }))
                 .collect(),
         })
         .filter(|g| !g.items.is_empty())
         .collect();
 
-    let examples = root
-        .get("examples")
-        .map(|ex| array(ex, "example").iter().filter_map(|e| str_of(e, "text")).map(|t| strip_bold(&t)).collect())
-        .unwrap_or_default();
+    let examples =
+        root.get("examples").map(|ex| array(ex, "example").iter().filter_map(|e| str_of(e, "text")).map(|t| strip_bold(&t)).collect()).unwrap_or_default();
 
     Ok(Translation {
         source_text: source_text.to_string(),
@@ -206,7 +202,10 @@ mod tests {
                 got.extend_from_slice(&buf[..n]);
                 let text = String::from_utf8_lossy(&got);
                 if let Some(end) = text.find("\r\n\r\n") {
-                    let len = text[..end].lines().find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap())).unwrap_or(0);
+                    let len = text[..end]
+                        .lines()
+                        .find_map(|l| l.to_ascii_lowercase().strip_prefix("content-length:").map(|v| v.trim().parse::<usize>().unwrap()))
+                        .unwrap_or(0);
                     if got.len() >= end + 4 + len {
                         break;
                     }
@@ -282,5 +281,4 @@ mod tests {
         let body = r#"{"sentences":[{"trans":"","orig":"x"}],"src":"en"}"#;
         assert!(matches!(parse(body, "x", "ar"), Err(EngineError::BadResponse(_))));
     }
-
 }

@@ -257,12 +257,7 @@ pub fn crop_scaled(bgrx: &[u8], stride: usize, full: (u32, u32), region: Region,
 }
 
 pub fn installed_languages(list_langs_output: &str) -> Vec<String> {
-    list_langs_output
-        .lines()
-        .map(str::trim)
-        .filter(|l| !l.is_empty() && !l.starts_with("List of"))
-        .map(String::from)
-        .collect()
+    list_langs_output.lines().map(str::trim).filter(|l| !l.is_empty() && !l.starts_with("List of")).map(String::from).collect()
 }
 
 pub fn choose_languages(wanted: &[String], installed: &[String]) -> Result<Vec<String>, OcrError> {
@@ -295,11 +290,7 @@ pub fn merge_readings(readings: Vec<Vec<Word>>) -> Vec<Word> {
     for (i, reading) in readings.iter().enumerate() {
         for line in lines(reading) {
             let conf = line.words.iter().map(|w| w.conf).sum::<f32>() / line.words.len() as f32;
-            let words = line
-                .words
-                .iter()
-                .map(|w| Word { block: w.block + i as u32 * 10_000, ..(*w).clone() })
-                .collect();
+            let words = line.words.iter().map(|w| Word { block: w.block + i as u32 * 10_000, ..(*w).clone() }).collect();
             candidates.push(Candidate { conf, rows: line.span(|w| w.top, |w| w.height), cols: line.span(|w| w.left, |w| w.width), words });
         }
     }
@@ -407,9 +398,7 @@ pub fn combine(results: Vec<Result<Vec<Word>, OcrError>>) -> Result<Vec<Word>, O
 pub fn recognise(png: &[u8], langs: &[String], psm: u8) -> Result<Vec<Word>, OcrError> {
     let results: Vec<Result<Vec<Word>, OcrError>> = std::thread::scope(|s| {
         let runs: Vec<_> = langs.iter().map(|l| s.spawn(move || recognise_one(png, l, psm))).collect();
-        runs.into_iter()
-            .map(|r| r.join().unwrap_or_else(|_| Err(OcrError::Failed("tesseract worker panicked".into()))))
-            .collect()
+        runs.into_iter().map(|r| r.join().unwrap_or_else(|_| Err(OcrError::Failed("tesseract worker panicked".into())))).collect()
     });
     combine(results)
 }
@@ -582,7 +571,11 @@ mod tests {
         let mut asked = Vec::new();
         let text = read_screen(&screen, band, Some((150, 62)), 2, |r, _| {
             asked.push(r);
-            Ok(if r == band { vec![Word { text: "Hello".into(), left: 280, top: 110, width: 60, height: 20, block: 1, par: 1, line: 1, conf: 90.0 }] } else { vec![] })
+            Ok(if r == band {
+                vec![Word { text: "Hello".into(), left: 280, top: 110, width: 60, height: 20, block: 1, par: 1, line: 1, conf: 90.0 }]
+            } else {
+                vec![]
+            })
         })
         .unwrap();
         assert_eq!(asked, [Region { x: 100, y: 40, w: 120, h: 50 }, band]);
@@ -612,7 +605,11 @@ mod tests {
         let mut asked = Vec::new();
         let text = read_screen(&screen, dragged, None, 2, |r, psm| {
             asked.push((r, psm));
-            Ok(if psm == LINE_PSM { vec![Word { text: "مرحبا".into(), left: 0, top: 0, width: 9, height: 9, block: 1, par: 1, line: 1, conf: 92.0 }] } else { vec![] })
+            Ok(if psm == LINE_PSM {
+                vec![Word { text: "مرحبا".into(), left: 0, top: 0, width: 9, height: 9, block: 1, par: 1, line: 1, conf: 92.0 }]
+            } else {
+                vec![]
+            })
         })
         .unwrap();
         assert_eq!(asked, [(dragged, BLOCK_PSM), (dragged, LINE_PSM)]);
@@ -629,7 +626,11 @@ mod tests {
         let text = read_screen(&screen, dragged, None, 2, |r, psm| {
             assert_eq!(psm, BLOCK_PSM);
             asked.push(r);
-            Ok(if asked.len() == 2 { vec![Word { text: "Inside".into(), left: 0, top: 0, width: 9, height: 9, block: 1, par: 1, line: 1, conf: 90.0 }] } else { vec![] })
+            Ok(if asked.len() == 2 {
+                vec![Word { text: "Inside".into(), left: 0, top: 0, width: 9, height: 9, block: 1, par: 1, line: 1, conf: 90.0 }]
+            } else {
+                vec![]
+            })
         })
         .unwrap();
         assert_eq!(asked, [dragged, Region { x: 100, y: 40, w: 120, h: 50 }]);
@@ -646,7 +647,11 @@ mod tests {
         let mut asked = Vec::new();
         let text = read_screen(&screen, dragged, None, 2, |r, psm| {
             asked.push((r, psm));
-            Ok(if psm == LINE_PSM { vec![Word { text: "Sparse".into(), left: 0, top: 0, width: 9, height: 9, block: 1, par: 1, line: 1, conf: 90.0 }] } else { vec![] })
+            Ok(if psm == LINE_PSM {
+                vec![Word { text: "Sparse".into(), left: 0, top: 0, width: 9, height: 9, block: 1, par: 1, line: 1, conf: 90.0 }]
+            } else {
+                vec![]
+            })
         })
         .unwrap();
         assert_eq!(asked, [(dragged, BLOCK_PSM), (panel, BLOCK_PSM), (dragged, LINE_PSM)]);
@@ -778,10 +783,7 @@ mod tests {
 
     #[test]
     fn missing_message_is_exact() {
-        assert_eq!(
-            OcrError::Missing.to_string(),
-            "OCR needs tesseract: sudo pacman -S tesseract tesseract-data-eng tesseract-data-ara"
-        );
+        assert_eq!(OcrError::Missing.to_string(), "OCR needs tesseract: sudo pacman -S tesseract tesseract-data-eng tesseract-data-ara");
     }
 
     fn render_line(text: &str, px: f32) -> (Vec<u8>, (u32, u32), (i32, i32)) {

@@ -129,5 +129,4 @@ mod tests {
         let e = write_history(&mut Closed, &[], HistoryFormat::Csv).unwrap_err();
         assert_eq!(e.kind(), io::ErrorKind::BrokenPipe);
     }
-
 }
