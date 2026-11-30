@@ -119,11 +119,10 @@ impl Speaker {
                 let url = self.url.clone();
                 let on_error = self.on_error.clone();
                 std::thread::spawn(move || {
-                    if let Err(e) = play_google(&state, generation, &url, &chunks, &lang, timeout) {
-                        match &on_error {
-                            Some(handler) => handler(e),
-                            None => eprintln!("pock: {e}"),
-                        }
+                    if let Err(e) = play_google(&state, generation, &url, &chunks, &lang, timeout)
+                        && current(&state, generation)
+                    {
+                        report(on_error.as_ref(), e);
                     }
                     let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
                     if s.generation == generation {
@@ -177,11 +176,7 @@ impl Speaker {
                 s.child = None;
                 drop(s);
                 if !ok {
-                    let e = SpeechError::Espeak(format!("espeak-ng could not speak with the voice \"{voice}\""));
-                    match &on_error {
-                        Some(handler) => handler(e),
-                        None => eprintln!("pock: {e}"),
-                    }
+                    report(on_error.as_ref(), SpeechError::Espeak(format!("espeak-ng could not speak with the voice \"{voice}\"")));
                 }
                 let mut s = state.lock().unwrap_or_else(|e| e.into_inner());
                 if s.generation == generation {
@@ -229,6 +224,13 @@ impl Speaker {
     }
 }
 
+fn report(on_error: Option<&ErrorHandler>, e: SpeechError) {
+    match on_error {
+        Some(handler) => handler(e),
+        None => eprintln!("pock: {e}"),
+    }
+}
+
 fn current(state: &Mutex<State>, generation: u64) -> bool {
     state.lock().unwrap_or_else(|e| e.into_inner()).generation == generation
 }
@@ -273,6 +275,10 @@ mod tests {
     }
 
     fn refusing_server() -> String {
+        refusing_server_after(Duration::ZERO)
+    }
+
+    fn refusing_server_after(delay: Duration) -> String {
         use std::io::{Read, Write};
         let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
@@ -280,6 +286,7 @@ mod tests {
             for mut stream in listener.incoming().flatten() {
                 let mut buf = [0u8; 2048];
                 let _ = stream.read(&mut buf);
+                std::thread::sleep(delay);
                 let _ = stream.write_all(b"HTTP/1.1 500 Internal Server Error\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
             }
         });
@@ -342,4 +349,16 @@ mod tests {
         assert!(!s.is_playing());
     }
 
+    #[test]
+    fn stopped_speech_reports_nothing() {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let mut s = Speaker::new(SpeechProvider::Google, Duration::from_secs(2)).with_url(Some(refusing_server_after(Duration::from_millis(200))));
+        s.on_error(move |e| {
+            let _ = tx.send(e.to_string());
+        });
+        s.speak("hello", "en").unwrap();
+        std::thread::sleep(Duration::from_millis(60));
+        s.stop();
+        assert!(rx.recv_timeout(Duration::from_millis(800)).is_err());
+    }
 }
