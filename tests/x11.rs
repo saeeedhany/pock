@@ -117,7 +117,7 @@ fn clear(clipboard: bool) {
     let (conn, _, atoms) = reader();
     let sel = if clipboard { atoms.CLIPBOARD } else { atoms.PRIMARY };
     conn.set_selection_owner(x11rb::NONE, sel, x11rb::CURRENT_TIME).unwrap();
-    conn.flush().unwrap();
+    conn.sync().unwrap();
 }
 
 #[test]
@@ -163,9 +163,9 @@ fn silent_owner_times_out() {
 #[test]
 #[ignore]
 fn falls_back_to_clipboard() {
+    let (conn, win, atoms) = reader();
     clear(false);
     let _o = owner(true, b"from clipboard".to_vec(), Mode::Utf8);
-    let (conn, win, atoms) = reader();
     let mut pending = Vec::new();
     let got = x11::read_text(&conn, win, &atoms, Duration::from_millis(300), 100_000, &mut pending).unwrap();
     assert_eq!(got.as_deref(), Some("from clipboard"));
