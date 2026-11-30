@@ -111,6 +111,9 @@ fn words(n: usize) -> String {
 
 fn run_anki(command: AnkiCommand, out: &mut dyn Write) -> Result<(), AppError> {
     let config = load_config()?;
+    if let AnkiCommand::Export { path, no_sound } = &command {
+        return export_anki(&config, path, *no_sound, out);
+    }
     if !config.anki.enabled {
         return Err(AppError::Input("Anki support is off; set enabled = true under [anki] in ~/.config/pock/config.toml".to_string()));
     }
@@ -119,6 +122,7 @@ fn run_anki(command: AnkiCommand, out: &mut dyn Write) -> Result<(), AppError> {
     let anki = pock::anki::Anki::new(&config.anki, timeout);
     let waiting = store.pending_anki()?.len();
     match command {
+        AnkiCommand::Export { .. } => {}
         AnkiCommand::Status => match anki.check() {
             Ok(()) => writeln!(out, "Anki is open; {} waiting", words(waiting))?,
             Err(pock::anki::AnkiError::Unreachable(_)) => writeln!(out, "Anki is not reachable at {}; {} waiting", anki.url(), words(waiting))?,
@@ -143,6 +147,18 @@ fn run_anki(command: AnkiCommand, out: &mut dyn Write) -> Result<(), AppError> {
             }
         }
     }
+    Ok(())
+}
+
+fn export_anki(config: &Config, path: &std::path::Path, no_sound: bool, out: &mut dyn Write) -> Result<(), AppError> {
+    let store = Store::open(&config::history_path())?;
+    let timeout = Duration::from_millis(config.engines.timeout_ms);
+    let speech = pock::anki::pronunciation(&config.speech, timeout);
+    let silent = |_: &pock::model::Translation| None;
+    let sound: &(dyn Fn(&pock::model::Translation) -> Option<Vec<u8>> + Sync) = if no_sound { &silent } else { &speech };
+    let done = pock::anki::export(&store, path, &config.anki, sound, now()).map_err(AppError::Input)?;
+    let sounds = if no_sound { String::new() } else { format!(", {} with sound", done.with_sound) };
+    writeln!(out, "wrote {} with {}{sounds}; open it in Anki or AnkiDroid to import", path.display(), words(done.words))?;
     Ok(())
 }
 

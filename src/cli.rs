@@ -161,6 +161,13 @@ pub enum ProviderArg {
 
 #[derive(Debug, Subcommand)]
 pub enum AnkiCommand {
+    #[command(about = "Write every starred word to a deck file that Anki or AnkiDroid can import")]
+    Export {
+        #[arg(default_value = "pock.apkg", help = "Where to write the deck")]
+        path: std::path::PathBuf,
+        #[arg(long, help = "Leave out the pronunciations")]
+        no_sound: bool,
+    },
     #[command(about = "Send every starred translation not sent yet")]
     Sync,
     #[command(about = "Say whether Anki is reachable and how many words are waiting")]

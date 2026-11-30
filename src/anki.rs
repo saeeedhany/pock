@@ -10,6 +10,7 @@ use crate::lang;
 use crate::model::Translation;
 
 pub const NOTE_TYPE: &str = "pock";
+pub const NOTE_TYPE_REVERSED: &str = "pock (and reversed card)";
 pub const NOTE_FIELDS: [&str; 7] = ["Word", "Translation", "Reading", "Meanings", "Example", "Sound", "Languages"];
 pub const POPUP_LIMIT: usize = 10;
 const MEANING_GROUPS: usize = 2;
@@ -24,13 +25,29 @@ const BACK: &str = r#"{{FrontSide}}
 {{#Example}}<div class="example" dir="auto">{{Example}}</div>{{/Example}}
 <div class="langs">{{Languages}}</div>
 {{Sound}}"#;
-const CSS: &str = ".card { font-family: \"Noto Sans\", \"Noto Sans Arabic\", sans-serif; font-size: 22px; text-align: center; line-height: 1.5; }
+const REVERSE_FRONT: &str = r#"<div class="translation" dir="auto">{{Translation}}</div>"#;
+const REVERSE_BACK: &str = r#"{{FrontSide}}
+<hr id="answer">
+<div class="word" dir="auto">{{Word}}</div>
+{{#Reading}}<div class="reading" dir="auto">{{Reading}}</div>{{/Reading}}
+{{#Example}}<div class="example" dir="auto">{{Example}}</div>{{/Example}}
+<div class="langs">{{Languages}}</div>
+{{Sound}}"#;
+pub const CSS: &str = ".card { font-family: \"Noto Sans\", \"Noto Sans Arabic\", sans-serif; font-size: 22px; text-align: center; line-height: 1.5; }
 .word { font-size: 36px; }
 .translation { font-size: 28px; }
 .reading, .langs { font-size: 15px; opacity: 0.6; }
 .meanings { font-size: 18px; margin-top: 14px; }
 .example { font-size: 17px; font-style: italic; margin-top: 14px; opacity: 0.8; }
 .langs { margin-top: 18px; }";
+
+pub fn note_type(reverse: bool) -> &'static str {
+    if reverse { NOTE_TYPE_REVERSED } else { NOTE_TYPE }
+}
+
+pub fn templates(reverse: bool) -> Vec<(&'static str, &'static str, &'static str)> {
+    if reverse { vec![("Word", FRONT, BACK), ("Translation", REVERSE_FRONT, REVERSE_BACK)] } else { vec![(NOTE_TYPE, FRONT, BACK)] }
+}
 
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum AnkiError {
@@ -91,7 +108,7 @@ fn search_value(s: &str) -> String {
 pub fn search_query(deck: &str, t: &Translation) -> String {
     let f = fields(t);
     let get = |name: &str| f.iter().find(|(n, _)| *n == name).map(|(_, v)| search_value(v)).unwrap_or_default();
-    format!("deck:\"{}\" note:{NOTE_TYPE} \"Word:{}\" \"Languages:{}\"", search_value(deck), get("Word"), get("Languages"))
+    format!("deck:\"{}\" (note:{NOTE_TYPE} OR \"note:{NOTE_TYPE_REVERSED}\") \"Word:{}\" \"Languages:{}\"", search_value(deck), get("Word"), get("Languages"))
 }
 
 pub fn pronunciation(speech: &SpeechConfig, timeout: Duration) -> impl Fn(&Translation) -> Option<Vec<u8>> + Send + 'static {
@@ -114,11 +131,12 @@ pub struct Anki {
     url: String,
     deck: String,
     key: Option<String>,
+    reverse: bool,
 }
 
 impl Anki {
     pub fn new(cfg: &AnkiConfig, timeout: Duration) -> Anki {
-        Anki { agent: crate::engine::agent(timeout), url: cfg.url.clone(), deck: cfg.deck.clone(), key: cfg.key.clone() }
+        Anki { agent: crate::engine::agent(timeout), url: cfg.url.clone(), deck: cfg.deck.clone(), key: cfg.key.clone(), reverse: cfg.reverse }
     }
 
     pub fn url(&self) -> &str {
@@ -152,23 +170,25 @@ impl Anki {
         if !self.names("deckNames", json!({}))?.contains(&self.deck) {
             self.call("createDeck", json!({ "deck": self.deck }))?;
         }
-        if self.names("modelNames", json!({}))?.iter().any(|n| n == NOTE_TYPE) {
-            let have = self.names("modelFieldNames", json!({ "modelName": NOTE_TYPE }))?;
+        let name = note_type(self.reverse);
+        if self.names("modelNames", json!({}))?.iter().any(|n| n == name) {
+            let have = self.names("modelFieldNames", json!({ "modelName": name }))?;
             if !NOTE_FIELDS.iter().all(|f| have.iter().any(|h| h == f)) {
                 return Err(AnkiError::Api(format!(
-                    "Anki already has a note type called {NOTE_TYPE} with other fields; rename it in Anki and pock will make its own"
+                    "Anki already has a note type called {name} with other fields; rename it in Anki and pock will make its own"
                 )));
             }
             return Ok(());
         }
+        let cards: Vec<Value> = templates(self.reverse).into_iter().map(|(n, front, back)| json!({ "Name": n, "Front": front, "Back": back })).collect();
         let created = self.call(
             "createModel",
             json!({
-                "modelName": NOTE_TYPE,
+                "modelName": name,
                 "inOrderFields": NOTE_FIELDS,
                 "css": CSS,
                 "isCloze": false,
-                "cardTemplates": [{ "Name": NOTE_TYPE, "Front": FRONT, "Back": BACK }],
+                "cardTemplates": cards,
             }),
         );
         match created {
@@ -185,7 +205,7 @@ impl Anki {
         let fields: serde_json::Map<String, Value> = fields(t).into_iter().map(|(k, v)| (k.to_string(), Value::String(v))).collect();
         let mut note = json!({
             "deckName": self.deck,
-            "modelName": NOTE_TYPE,
+            "modelName": note_type(self.reverse),
             "fields": fields,
             "options": { "allowDuplicate": true },
             "tags": ["pock"],
@@ -263,6 +283,42 @@ pub fn sync(anki: &Anki, store: &Store, sound: &dyn Fn(&Translation) -> Option<V
         report.outcomes.push((entry.id, outcome));
     }
     finish(report, waiting)
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Exported {
+    pub words: usize,
+    pub with_sound: usize,
+}
+
+pub const NOTHING_STARRED: &str = "no starred words yet; star words with f in the popup or s in pock archive";
+
+pub fn export(
+    store: &Store,
+    out: &std::path::Path,
+    cfg: &AnkiConfig,
+    sound: &(dyn Fn(&Translation) -> Option<Vec<u8>> + Sync),
+    now: i64,
+) -> Result<Exported, String> {
+    let mut entries = store.search(&crate::history::Query { starred_only: true, ..Default::default() }).map_err(|e| e.to_string())?;
+    if entries.is_empty() {
+        return Err(NOTHING_STARRED.to_string());
+    }
+    entries.reverse();
+    let per_worker = entries.len().div_ceil(4);
+    let sounds: Vec<Option<Vec<u8>>> = std::thread::scope(|s| {
+        let workers: Vec<_> =
+            entries.chunks(per_worker).map(|chunk| s.spawn(move || chunk.iter().map(|e| sound(&e.translation)).collect::<Vec<_>>())).collect();
+        workers.into_iter().flat_map(|w| w.join().unwrap_or_default()).collect()
+    });
+    let with_sound = sounds.iter().filter(|s| s.is_some()).count();
+    let notes: Vec<crate::apkg::Note> = entries
+        .into_iter()
+        .zip(sounds.into_iter().chain(std::iter::repeat(None)))
+        .map(|(e, sound)| crate::apkg::Note { id: e.id, translation: e.translation, sound })
+        .collect();
+    crate::apkg::write(out, &cfg.deck, &notes, cfg.reverse, now).map_err(|e| e.to_string())?;
+    Ok(Exported { words: notes.len(), with_sound })
 }
 
 pub fn send_starred(config: &Config, row: i64) -> SyncReport {
@@ -354,7 +410,7 @@ mod tests {
     }
 
     fn cfg(url: &str) -> AnkiConfig {
-        AnkiConfig { enabled: true, url: url.to_string(), deck: "pock".to_string(), key: None }
+        AnkiConfig { enabled: true, url: url.to_string(), deck: "pock".to_string(), key: None, reverse: false }
     }
 
     fn anki(url: &str) -> Anki {
@@ -441,7 +497,55 @@ mod tests {
         let mut t = run_tr();
         t.source_text = "say \"hi\"_*".into();
         let q = search_query("My deck", &t);
-        assert_eq!(q, r#"deck:"My deck" note:pock "Word:say &quot;hi&quot;\_\*" "Languages:English → Arabic""#);
+        assert_eq!(q, r#"deck:"My deck" (note:pock OR "note:pock (and reversed card)") "Word:say &quot;hi&quot;\_\*" "Languages:English → Arabic""#);
+    }
+
+    #[test]
+    fn export_writes_starred_words_oldest_first() {
+        let store = Store::open_in_memory().unwrap();
+        let mut walk = run_tr();
+        walk.source_text = "walk".into();
+        let mut sit = run_tr();
+        sit.source_text = "sit".into();
+        starred(&store, &walk, 20);
+        store.record(&sit, Origin::Cli, 15).unwrap();
+        starred(&store, &run_tr(), 10);
+        let dir = tempfile::tempdir().unwrap();
+        let out = dir.path().join("deck.apkg");
+        let sound = |t: &Translation| (t.source_text == "run").then(|| vec![9u8]);
+        let done = export(&store, &out, &cfg("http://unused"), &sound, 30).unwrap();
+        assert_eq!(done, Exported { words: 2, with_sound: 1 });
+        let mut zip = zip::ZipArchive::new(std::fs::File::open(&out).unwrap()).unwrap();
+        let mut bytes = Vec::new();
+        std::io::Read::read_to_end(&mut zip.by_name("collection.anki2").unwrap(), &mut bytes).unwrap();
+        let db = dir.path().join("c.anki2");
+        std::fs::write(&db, bytes).unwrap();
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        let words: Vec<String> = conn.prepare("SELECT sfld FROM notes ORDER BY id").unwrap().query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        assert_eq!(words, vec!["run", "walk"]);
+    }
+
+    #[test]
+    fn export_with_nothing_starred_says_how_to_star() {
+        let store = Store::open_in_memory().unwrap();
+        store.record(&run_tr(), Origin::Cli, 1).unwrap();
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(export(&store, &dir.path().join("x.apkg"), &cfg("http://unused"), &no_sound, 2), Err(NOTHING_STARRED.to_string()));
+        assert!(!dir.path().join("x.apkg").exists());
+    }
+
+    #[test]
+    fn reverse_makes_a_note_type_with_two_cards() {
+        let (url, calls) = fake(fresh_anki);
+        let (store, _) = starred_store();
+        let anki = Anki::new(&AnkiConfig { reverse: true, ..cfg(&url) }, Duration::from_secs(2));
+        assert_eq!(sync(&anki, &store, &no_sound, 20, None, None).sent, 1);
+        let model = &request(&calls, "createModel")[0]["params"];
+        assert_eq!(model["modelName"], NOTE_TYPE_REVERSED);
+        let cards = model["cardTemplates"].as_array().unwrap();
+        assert_eq!(cards.len(), 2);
+        assert!(cards[1]["Front"].as_str().unwrap().contains("{{Translation}}"));
+        assert_eq!(request(&calls, "addNote")[0]["params"]["note"]["modelName"], NOTE_TYPE_REVERSED);
     }
 
     #[test]

@@ -375,3 +375,25 @@ fn libretranslate_that_is_not_running_says_so() {
     std::fs::write(d.path().join("config/pock/config.toml"), format!("[engines]\nlibretranslate_url = \"http://127.0.0.1:{port}\"\n")).unwrap();
     pock(&d).args(["translate", "--engine", "libretranslate", "hello"]).assert().failure().stderr(contains("libretranslate: network error"));
 }
+
+#[test]
+fn anki_export_writes_a_deck_without_anki_turned_on() {
+    let d = tempfile::tempdir().unwrap();
+    let store = pock::history::Store::open(&d.path().join("data/pock/history.db")).unwrap();
+    let t =
+        pock::model::Translation {
+            source_text: "run".into(), text: "يجري".into(), source_lang: "en".into(), target_lang: "ar".into(), ..Default::default()
+        };
+    let id = store.record(&t, pock::history::Origin::Cli, 10).unwrap();
+    pock(&d).current_dir(d.path()).args(["anki", "export", "--no-sound"]).assert().code(1).stderr(contains("no starred words yet"));
+    store.set_starred(id, true).unwrap();
+    pock(&d)
+        .current_dir(d.path())
+        .args(["anki", "export", "--no-sound"])
+        .assert()
+        .success()
+        .stdout("wrote pock.apkg with 1 starred word; open it in Anki or AnkiDroid to import\n");
+    let bytes = std::fs::read(d.path().join("pock.apkg")).unwrap();
+    assert!(bytes.starts_with(b"PK"));
+    assert!(store.pending_anki().unwrap().len() == 1, "exporting must not mark words as sent");
+}

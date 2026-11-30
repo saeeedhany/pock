@@ -1,4 +1,5 @@
 pub mod anki;
+pub mod apkg;
 pub mod app;
 pub mod archive;
 pub mod cli;

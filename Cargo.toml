@@ -31,6 +31,8 @@ cosmic-text = "0.19"
 x11rb = { version = "0.14", features = ["randr", "xfixes", "xinput", "xkb"] }
 base64 = "0.22"
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "x11", "crisp", "thread-pool"] }
+zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
+sha1_smol = "1.0.1"
 
 [dev-dependencies]
 x11rb = { version = "0.14", features = ["randr", "xfixes", "xinput", "xkb", "xtest"] }

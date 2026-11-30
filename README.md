@@ -328,6 +328,17 @@ pock anki status
 
 The first time, pock creates a deck and a note type, both called `pock`. A card shows the word on the front, and on the back the translation, its transliteration, up to two dictionary lines, an example and the pronunciation. Each word is sent once: deleting a card in Anki does not bring it back, a word already in the deck counts as already there, and unstarring never removes anything from Anki.
 
+To also learn the other way round, set `reverse = true` under `[anki]`. Each word then gets a second card with the translation on the front and the word on the back, in a note type called `pock (and reversed card)`. It applies to words sent from then on.
+
+Without AnkiConnect (on AnkiDroid, or Anki without the addon), write your starred words to a deck file and import that:
+
+```sh
+pock anki export              # writes pock.apkg here
+pock anki export ~/words.apkg --no-sound
+```
+
+It needs no `enabled = true` and does not count as sending. Every starred word goes in, with the same cards, the pronunciation (unless you pass `--no-sound`) and the deck name and `reverse` setting from `[anki]`. Open the file in Anki (File, Import) or AnkiDroid (Import). Importing a newer export later adds the new words and updates the ones you already have instead of making copies.
+
 ## Languages
 
 ```sh

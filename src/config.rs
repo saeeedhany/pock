@@ -51,6 +51,7 @@ pub struct AnkiConfig {
     pub url: String,
     pub deck: String,
     pub key: Option<String>,
+    pub reverse: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -214,6 +215,7 @@ struct RawSelect {
 #[serde(deny_unknown_fields)]
 struct RawAnki {
     enabled: Option<bool>,
+    reverse: Option<bool>,
     url: Option<String>,
     deck: Option<String>,
     key: Option<String>,
@@ -306,7 +308,7 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
         speech: SpeechConfig { provider: SpeechProvider::Google, google_url: None },
         keys: KeysConfig::default(),
         ocr: OcrConfig { languages: vec!["eng".into(), "ara".into()], scale: 2 },
-        anki: AnkiConfig { enabled: false, url: "http://127.0.0.1:8765".into(), deck: "pock".into(), key: None },
+        anki: AnkiConfig { enabled: false, url: "http://127.0.0.1:8765".into(), deck: "pock".into(), key: None, reverse: false },
         select: SelectConfig { enabled: false, delay_ms: 350, max_chars: 400, ignore: TERMINALS.iter().map(|t| t.to_string()).collect() },
     }
 }
@@ -359,6 +361,9 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
     if let Some(a) = raw.anki {
         if let Some(enabled) = a.enabled {
             config.anki.enabled = enabled;
+        }
+        if let Some(reverse) = a.reverse {
+            config.anki.reverse = reverse;
         }
         if let Some(url) = a.url {
             config.anki.url = http_url(url, "anki.url")?;
@@ -538,7 +543,8 @@ mod tests {
     #[test]
     fn anki_defaults_and_parse() {
         let d = defaults(None).anki;
-        assert_eq!(d, AnkiConfig { enabled: false, url: "http://127.0.0.1:8765".into(), deck: "pock".into(), key: None });
+        assert_eq!(d, AnkiConfig { enabled: false, url: "http://127.0.0.1:8765".into(), deck: "pock".into(), key: None, reverse: false });
+        assert!(parse("[anki]\nreverse = true\n", None).unwrap().anki.reverse);
         assert_eq!(parse("[anki]\nkey = \"secret\"\n", None).unwrap().anki.key.as_deref(), Some("secret"));
         let c = parse("[anki]\nenabled = true\ndeck = \"Words\"\n", None).unwrap().anki;
         assert!(c.enabled);
