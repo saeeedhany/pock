@@ -2,7 +2,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
-use crate::engine::ENGINE_NAMES;
+use crate::engine::{DEFAULT_ORDER, ENGINE_NAMES};
 use crate::lang;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -168,6 +168,8 @@ pub struct Engines {
     pub timeout_ms: u64,
     pub mymemory_email: Option<String>,
     pub google_url: Option<String>,
+    pub libretranslate_url: Option<String>,
+    pub libretranslate_key: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -263,6 +265,8 @@ struct RawEngines {
     timeout_ms: Option<u64>,
     mymemory_email: Option<String>,
     google_url: Option<String>,
+    libretranslate_url: Option<String>,
+    libretranslate_key: Option<String>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -279,7 +283,14 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
     let primary = env_lang.and_then(lang::normalize).unwrap_or("en").to_string();
     Config {
         languages: Languages { secondary: default_secondary(&primary), primary },
-        engines: Engines { order: ENGINE_NAMES.iter().map(|s| s.to_string()).collect(), timeout_ms: 4000, mymemory_email: None, google_url: None },
+        engines: Engines {
+            order: DEFAULT_ORDER.iter().map(|s| s.to_string()).collect(),
+            timeout_ms: 4000,
+            mymemory_email: None,
+            google_url: None,
+            libretranslate_url: None,
+            libretranslate_key: None,
+        },
         history: HistoryConfig { enabled: true },
         popup: PopupConfig {
             font: "Noto Sans".into(),
@@ -341,6 +352,8 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
         }
         config.engines.mymemory_email = e.mymemory_email.filter(|s| !s.trim().is_empty());
         config.engines.google_url = optional_url(e.google_url, "engines.google_url")?;
+        config.engines.libretranslate_url = optional_url(e.libretranslate_url, "engines.libretranslate_url")?;
+        config.engines.libretranslate_key = e.libretranslate_key.filter(|k| !k.trim().is_empty());
     }
 
     if let Some(a) = raw.anki {
@@ -582,6 +595,19 @@ mod tests {
         assert!(parse("[ocr]\nfoo = 1\n", None).is_err());
         let k = parse("[keys]\nocr = \"super+shift+a\"\nedit = \"E\"\n", None).unwrap().keys;
         assert_eq!((k.ocr.as_str(), k.edit.as_str()), ("super+shift+a", "E"));
+    }
+
+    #[test]
+    fn libretranslate_parses() {
+        let d = defaults(None).engines;
+        assert_eq!((d.libretranslate_url, d.libretranslate_key), (None, None));
+        let c =
+            parse("[engines]\norder = [\"libretranslate\", \"google\"]\nlibretranslate_url = \"http://127.0.0.1:5000\"\nlibretranslate_key = \"abc\"\n", None)
+                .unwrap();
+        assert_eq!(c.engines.order, vec!["libretranslate", "google"]);
+        assert_eq!(c.engines.libretranslate_url.as_deref(), Some("http://127.0.0.1:5000"));
+        assert_eq!(c.engines.libretranslate_key.as_deref(), Some("abc"));
+        assert!(parse("[engines]\nlibretranslate_url = \"localhost:5000\"\n", None).unwrap_err().to_string().contains("engines.libretranslate_url"));
     }
 
     #[test]

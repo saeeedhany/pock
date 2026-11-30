@@ -327,3 +327,35 @@ fn anki_sync_when_closed_fails_and_keeps_the_word() {
     seed_starred(&d);
     pock(&d).args(["anki", "sync"]).assert().failure().stderr(format!("pock: Anki is not reachable at {url}; 1 starred word waiting\n"));
 }
+
+fn libretranslate_server(reply: &'static str) -> String {
+    use std::io::{Read, Write};
+    let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    std::thread::spawn(move || {
+        for mut s in listener.incoming().flatten() {
+            let mut buf = [0u8; 8192];
+            let _ = s.read(&mut buf);
+            let _ = write!(s, "HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
+        }
+    });
+    format!("http://{addr}")
+}
+
+#[test]
+fn libretranslate_from_the_config_translates() {
+    let url = libretranslate_server(r#"{"translatedText":"صباح الخير","detectedLanguage":{"confidence":90,"language":"en"}}"#);
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("config/pock")).unwrap();
+    std::fs::write(d.path().join("config/pock/config.toml"), format!("[engines]\norder = [\"libretranslate\"]\nlibretranslate_url = \"{url}\"\n")).unwrap();
+    pock(&d).args(["translate", "--json", "good morning"]).assert().success().stdout(contains("صباح الخير")).stdout(contains("\"engine\":\"libretranslate\""));
+}
+
+#[test]
+fn libretranslate_that_is_not_running_says_so() {
+    let port = std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
+    let d = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(d.path().join("config/pock")).unwrap();
+    std::fs::write(d.path().join("config/pock/config.toml"), format!("[engines]\nlibretranslate_url = \"http://127.0.0.1:{port}\"\n")).unwrap();
+    pock(&d).args(["translate", "--engine", "libretranslate", "hello"]).assert().failure().stderr(contains("libretranslate: network error"));
+}

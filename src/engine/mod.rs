@@ -2,6 +2,7 @@ pub mod chain;
 pub mod chunk;
 pub mod cooldown;
 pub mod google;
+pub mod libretranslate;
 pub mod mymemory;
 
 use crate::model::Translation;
@@ -59,7 +60,8 @@ pub fn status_error(code: u16) -> EngineError {
     }
 }
 
-pub const ENGINE_NAMES: &[&str] = &["google", "mymemory"];
+pub const ENGINE_NAMES: &[&str] = &["google", "mymemory", "libretranslate"];
+pub const DEFAULT_ORDER: &[&str] = &["google", "mymemory"];
 
 pub fn build_chain(engines: &crate::config::Engines, only: Option<&str>) -> Result<Chain, crate::config::ConfigError> {
     let timeout = std::time::Duration::from_millis(engines.timeout_ms);
@@ -72,6 +74,9 @@ pub fn build_chain(engines: &crate::config::Engines, only: Option<&str>) -> Resu
         match name {
             "google" => list.push(Box::new(google::Google::new(timeout, engines.google_url.clone()))),
             "mymemory" => list.push(Box::new(mymemory::MyMemory::new(timeout, engines.mymemory_email.clone()))),
+            "libretranslate" => {
+                list.push(Box::new(libretranslate::LibreTranslate::new(timeout, engines.libretranslate_url.clone(), engines.libretranslate_key.clone())))
+            }
             other => {
                 return Err(crate::config::ConfigError::Invalid(format!("unknown engine \"{other}\" (available: {})", ENGINE_NAMES.join(", "))));
             }
@@ -89,7 +94,8 @@ mod tests {
         let engines = crate::config::defaults(None).engines;
         assert_eq!(build_chain(&engines, None).unwrap().names(), vec!["google", "mymemory"]);
         assert_eq!(build_chain(&engines, Some("mymemory")).unwrap().names(), vec!["mymemory"]);
+        assert_eq!(build_chain(&engines, Some("libretranslate")).unwrap().names(), vec!["libretranslate"]);
         let e = build_chain(&engines, Some("bing")).err().unwrap().to_string();
-        assert!(e.contains("bing") && e.contains("google, mymemory"));
+        assert!(e.contains("bing") && e.contains("google, mymemory, libretranslate"));
     }
 }

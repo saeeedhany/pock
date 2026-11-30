@@ -58,7 +58,7 @@ pub struct TranslateArgs {
     pub from: Option<String>,
     #[arg(short = 't', long = "to", value_name = "LANG", help = "Target language (default: from config)")]
     pub to: Option<String>,
-    #[arg(long, value_name = "NAME", help = "Use only this engine (google, mymemory)")]
+    #[arg(long, value_name = "NAME", help = "Use only this engine (google, mymemory, libretranslate)")]
     pub engine: Option<String>,
     #[arg(long, help = "Print the full result as JSON")]
     pub json: bool,

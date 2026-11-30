@@ -40,7 +40,31 @@ Engines:
 1. `google`: Google Translate's free endpoint. Full results with dictionary entries, alternatives, definitions, examples and transliteration.
 2. `mymemory`: MyMemory's free public API, used automatically when Google fails or rate limits. Plain translation only, about 5000 characters a day. Set `mymemory_email` under `[engines]` to raise that limit.
 
+3. `libretranslate`: a [LibreTranslate](https://libretranslate.com) server, usually one running on your own machine, so text never leaves it. Plain translation with a few alternatives. It is not in the default order; add it yourself.
+
 To send Google requests to a mirror or proxy that speaks the same API, set `google_url` under `[engines]` (it must start with `http://` or `https://`). Pronunciation has its own `google_url` under `[speech]` for the same purpose.
+
+## Offline translation
+
+Run LibreTranslate locally, loading only the languages you use (the first start downloads their models):
+
+```sh
+docker run -d --name libretranslate -p 5000:5000 libretranslate/libretranslate --load-only en,ar
+```
+
+Then put it first, or alone for nothing to go online:
+
+```toml
+[engines]
+order = ["libretranslate"]                # or ["libretranslate", "google"] to fall back online
+libretranslate_url = "http://127.0.0.1:5000"   # the default
+libretranslate_key = ""                    # only for servers that need an API key
+
+[speech]
+provider = "espeak"                        # pronounce offline too
+```
+
+`pock translate --engine libretranslate "good morning"` checks that it answers. A public LibreTranslate server works the same way with its URL and key.
 
 ## Popup
 
@@ -311,4 +335,4 @@ Languages can be given as codes (`ar`, `zh-CN`), locale names (`ar_EG.UTF-8`) or
 
 ## Privacy
 
-Text is sent only to the engine that translates it. Reading text on screen happens on your machine with Tesseract; only the text it finds is translated. History stays on your machine. Nothing else leaves your computer.
+Text is sent only to the engine that translates it; with `order = ["libretranslate"]` pointing at your own server and `provider = "espeak"`, translating and pronouncing never leave your machine. Reading text on screen happens on your machine with Tesseract; only the text it finds is translated. History stays on your machine. Nothing else leaves your computer.
