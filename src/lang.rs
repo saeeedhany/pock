@@ -164,6 +164,10 @@ pub fn info(code: &str) -> Option<&'static LangInfo> {
     LANGS.iter().find(|l| l.code == code)
 }
 
+pub fn name(code: &str) -> &str {
+    info(code).map_or(code, |l| l.name)
+}
+
 pub fn is_rtl(code: &str) -> bool {
     info(code).is_some_and(|l| l.rtl)
 }

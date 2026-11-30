@@ -125,7 +125,7 @@ To override colours, add only the ones you want under `[colors]`, for example:
 accent = "#e5a50a"
 ```
 
-The roles are `background`, `foreground`, `dim`, `accent` and `border`. Colours come from `[colors]` first, then Xresources (`pock.background`, `pock.accent` and so on), then pywal (`~/.cache/wal/colors.json`), then the generic Xresources `*.background`, `*.foreground`, `*.color4` and `*.color8`, and finally built in defaults. Rounded corners need a compositor such as picom; without one the popup is square. Set `provider = "espeak"` to pronounce offline with espeak-ng.
+The roles are `background`, `foreground`, `dim`, `accent` and `border`. Colours come from `[colors]` first, then Xresources (`pock.background`, `pock.accent` and so on), then pywal (`wal/colors.json` under `$XDG_CACHE_HOME`, usually `~/.cache`), then the generic Xresources `*.background`, `*.foreground`, `*.color4` and `*.color8`, and finally built in defaults. Rounded corners need a compositor such as picom; without one the popup is square. Set `provider = "espeak"` to pronounce offline with espeak-ng.
 
 After changing the config, run `pock reload`. `pock quit` stops the daemon.
 

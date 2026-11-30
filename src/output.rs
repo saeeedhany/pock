@@ -44,10 +44,13 @@ pub fn single_line(s: &str) -> String {
     s.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-pub fn timestamp(unix: i64) -> String {
+pub fn local_time(unix: i64) -> time::OffsetDateTime {
     let utc = time::OffsetDateTime::from_unix_timestamp(unix).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
-    let local = time::UtcOffset::current_local_offset().map_or(utc, |o| utc.to_offset(o));
-    local.format(&time::format_description::well_known::Rfc3339).unwrap_or_default()
+    time::UtcOffset::current_local_offset().map_or(utc, |o| utc.to_offset(o))
+}
+
+pub fn timestamp(unix: i64) -> String {
+    local_time(unix).format(&time::format_description::well_known::Rfc3339).unwrap_or_default()
 }
 
 fn row(e: &Entry) -> [String; 7] {

@@ -4,7 +4,7 @@ use base64::Engine as _;
 use serde_json::{Value, json};
 
 pub use crate::config::AnkiConfig;
-use crate::config::{SpeechConfig, SpeechProvider};
+use crate::config::{Config, SpeechConfig, SpeechProvider};
 use crate::history::Store;
 use crate::lang;
 use crate::model::Translation;
@@ -61,10 +61,6 @@ fn escape(s: &str) -> String {
     s.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;").replace('"', "&quot;").replace('\n', "<br>")
 }
 
-fn language_name(code: &str) -> String {
-    lang::info(code).map_or_else(|| code.to_string(), |i| i.name.to_string())
-}
-
 pub fn fields(t: &Translation) -> Vec<(&'static str, String)> {
     let reading = t.source_translit.as_ref().or(t.target_translit.as_ref()).map(|r| escape(r)).unwrap_or_default();
     let sep = if lang::is_rtl(&t.target_lang) { "\u{060C} " } else { ", " };
@@ -84,7 +80,7 @@ pub fn fields(t: &Translation) -> Vec<(&'static str, String)> {
         ("Meanings", meanings.join("<br>")),
         ("Example", t.examples.first().map(|e| escape(e)).unwrap_or_default()),
         ("Sound", String::new()),
-        ("Languages", format!("{} \u{2192} {}", language_name(&t.source_lang), language_name(&t.target_lang))),
+        ("Languages", format!("{} \u{2192} {}", lang::name(&t.source_lang), lang::name(&t.target_lang))),
     ]
 }
 
@@ -267,6 +263,16 @@ pub fn sync(anki: &Anki, store: &Store, sound: &dyn Fn(&Translation) -> Option<V
         report.outcomes.push((entry.id, outcome));
     }
     finish(report, waiting)
+}
+
+pub fn send_starred(config: &Config, row: i64) -> SyncReport {
+    let timeout = Duration::from_millis(config.engines.timeout_ms);
+    let anki = Anki::new(&config.anki, timeout);
+    let sound = pronunciation(&config.speech, timeout);
+    match Store::open(&crate::config::history_path()) {
+        Ok(store) => sync(&anki, &store, &sound, crate::history::now(), Some(row), Some(POPUP_LIMIT)),
+        Err(e) => SyncReport { failed: vec![("history".to_string(), e.to_string())], ..Default::default() },
+    }
 }
 
 pub fn star_notice(report: &SyncReport, row: i64) -> Option<String> {

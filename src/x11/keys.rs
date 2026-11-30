@@ -8,14 +8,21 @@ use crate::config::KeysConfig;
 use crate::popup::{Action, PickerInput};
 use crate::x11::X11Error;
 
+pub const XK_ESCAPE: u32 = 0xff1b;
+const XK_RETURN: u32 = 0xff0d;
+const XK_KP_ENTER: u32 = 0xff8d;
+const XK_BACKSPACE: u32 = 0xff08;
+const XK_UP: u32 = 0xff52;
+const XK_DOWN: u32 = 0xff54;
+
 const NAMED: &[(&str, u32)] = &[
-    ("Escape", 0xff1b),
-    ("Return", 0xff0d),
+    ("Escape", XK_ESCAPE),
+    ("Return", XK_RETURN),
     ("Tab", 0xff09),
     ("space", 0x20),
-    ("BackSpace", 0xff08),
-    ("Up", 0xff52),
-    ("Down", 0xff54),
+    ("BackSpace", XK_BACKSPACE),
+    ("Up", XK_UP),
+    ("Down", XK_DOWN),
     ("Left", 0xff51),
     ("Right", 0xff53),
     ("Page_Up", 0xff55),
@@ -122,9 +129,20 @@ pub fn typing_chord(keysym: u32, mods: u16) -> Option<TypingKey> {
     }
     Some(match lower(keysym) {
         0x75 => TypingKey::Input(PickerInput::Clear),
-        0x77 | 0xff08 => TypingKey::Input(PickerInput::DeleteWord),
+        0x77 | XK_BACKSPACE => TypingKey::Input(PickerInput::DeleteWord),
         _ => TypingKey::Ignore,
     })
+}
+
+pub fn typing_input(keysym: u32, text_keysym: u32) -> Option<PickerInput> {
+    match keysym {
+        XK_ESCAPE => Some(PickerInput::Cancel),
+        XK_RETURN | XK_KP_ENTER => Some(PickerInput::Enter),
+        XK_BACKSPACE => Some(PickerInput::Backspace),
+        XK_UP => Some(PickerInput::Up),
+        XK_DOWN => Some(PickerInput::Down),
+        _ => keysym_char(text_keysym).map(PickerInput::Char),
+    }
 }
 
 pub fn use_xkb(conn: &impl Connection) -> Result<bool, X11Error> {
@@ -231,7 +249,7 @@ impl Bindings {
             owner.insert(sym, name);
             map.insert(sym, action_for(name));
         }
-        for (sym, action) in [(0x6a, Action::ScrollDown), (0xff54, Action::ScrollDown), (0x6b, Action::ScrollUp), (0xff52, Action::ScrollUp)] {
+        for (sym, action) in [(0x6a, Action::ScrollDown), (XK_DOWN, Action::ScrollDown), (0x6b, Action::ScrollUp), (XK_UP, Action::ScrollUp)] {
             map.entry(sym).or_insert(action);
         }
         let popup = parse_chord(&keys.popup).ok_or_else(|| format!("unknown key \"{}\" for keys.popup (use something like super+t)", keys.popup))?;
@@ -278,6 +296,15 @@ mod tests {
         assert_eq!(key_name_to_keysym("F5"), Some(0xffc2));
         assert_eq!(key_name_to_keysym("ض"), Some(0x0100_0636));
         assert_eq!(key_name_to_keysym("Nope"), None);
+    }
+
+    #[test]
+    fn typing_keys() {
+        assert_eq!(typing_input(XK_RETURN, XK_RETURN), Some(PickerInput::Enter));
+        assert_eq!(typing_input(XK_KP_ENTER, XK_KP_ENTER), Some(PickerInput::Enter));
+        assert_eq!(typing_input(XK_ESCAPE, XK_ESCAPE), Some(PickerInput::Cancel));
+        assert_eq!(typing_input(0x61, 0x0100_0634), Some(PickerInput::Char('\u{0634}')));
+        assert_eq!(typing_input(0xffe1, 0xffe1), None);
     }
 
     #[test]

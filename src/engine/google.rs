@@ -2,8 +2,7 @@ use std::time::Duration;
 
 use serde_json::Value;
 
-pub use crate::engine::status_error;
-use crate::engine::{Engine, EngineError, Request, agent, chunk, transport_error};
+use crate::engine::{Engine, EngineError, Request, agent, chunk, status_error, transport_error};
 use crate::model::{Definition, DefinitionGroup, DictEntry, DictGroup, Translation};
 
 pub const GOOGLE_MAX_BYTES: usize = 4800;

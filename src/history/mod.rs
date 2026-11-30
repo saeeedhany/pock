@@ -114,6 +114,10 @@ const COLUMNS: &str = "e.id, e.starred, e.origin, e.first_used, e.last_used, e.u
 
 const BUSY_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
+pub fn now() -> i64 {
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
+}
+
 pub struct Store {
     conn: Connection,
 }

@@ -88,10 +88,6 @@ fn align_for(code: &str) -> Align {
     if lang::is_rtl(code) { Align::Right } else { Align::Left }
 }
 
-fn lang_name(code: &str) -> String {
-    lang::info(code).map_or_else(|| code.to_string(), |l| l.name.to_string())
-}
-
 fn preview(text: &str) -> String {
     let mut out: String = text.chars().take(SOURCE_PREVIEW_CHARS).collect();
     if text.chars().count() > SOURCE_PREVIEW_CHARS {
@@ -163,10 +159,8 @@ impl Renderer {
 
         let header_left = format!(
             "{}  \u{2192}  {}",
-            source_lang
-                .as_deref()
-                .map_or_else(|| if matches!(popup.phase, Phase::Loading | Phase::Reading) { "Detecting".to_string() } else { "Auto".to_string() }, lang_name),
-            target_lang.as_deref().map_or_else(|| "Auto".to_string(), lang_name)
+            source_lang.as_deref().map_or(if matches!(popup.phase, Phase::Loading | Phase::Reading) { "Detecting" } else { "Auto" }, lang::name),
+            target_lang.as_deref().map_or("Auto", lang::name)
         );
         let small = (fs * 0.8).max(6.0);
         let head_l = self.block(&header_left, &style(small, theme.dim, Align::Left));

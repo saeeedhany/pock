@@ -394,13 +394,9 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
     }
 
     if let Some(k) = raw.keys {
-        for (name, value) in k.entries() {
-            if value.trim().is_empty() {
-                return Err(ConfigError::Invalid(format!("keys.{name} must not be empty")));
-            }
-        }
-        if k.popup.trim().is_empty() {
-            return Err(invalid("keys.popup must not be empty"));
+        let chords = [("popup", k.popup.as_str()), ("ocr", k.ocr.as_str())];
+        if let Some((name, _)) = k.entries().into_iter().chain(chords).find(|(_, value)| value.trim().is_empty()) {
+            return Err(ConfigError::Invalid(format!("keys.{name} must not be empty")));
         }
         config.keys = k;
     }
@@ -612,6 +608,8 @@ mod tests {
             "[popup]\nwidth = 50\n",
             "[colors]\naccent = \"blue\"\n",
             "[keys]\ncopy = \"\"\n",
+            "[keys]\nocr = \" \"\n",
+            "[keys]\npopup = \"\"\n",
             "[speech]\nprovider = \"say\"\n",
             "[popup]\nmax_height_ratio = 1.5\n",
         ] {

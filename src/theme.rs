@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use serde_json::Value;
 
-use crate::config::ColorConfig;
+use crate::config::{ColorConfig, Config};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Color {
@@ -72,6 +72,11 @@ fn generic_key(role: &str) -> &'static str {
         "accent" => "*.color4",
         _ => "*.color8",
     }
+}
+
+pub fn load(config: &Config, resources: &str) -> Theme {
+    let wal = if config.theme.pywal { std::fs::read_to_string(pywal_path()).ok().and_then(|j| pywal(&j)) } else { None };
+    resolve(&config.colors, &xresources(resources), wal.as_ref())
 }
 
 pub fn resolve(colors: &ColorConfig, xres: &HashMap<String, String>, wal: Option<&HashMap<&'static str, String>>) -> Theme {

@@ -1,6 +1,6 @@
 pub mod model;
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use iced::alignment::Horizontal;
 use iced::futures::channel::oneshot;
@@ -87,8 +87,7 @@ fn screen(config: &Config) -> (Colors, Option<Monitor>) {
             Some((xres, monitor))
         })
         .unwrap_or_default();
-    let wal = if config.theme.pywal { std::fs::read_to_string(theme::pywal_path()).ok().and_then(|j| theme::pywal(&j)) } else { None };
-    let t = theme::resolve(&config.colors, &theme::xresources(&xres), wal.as_ref());
+    let t = theme::load(config, &xres);
     let colors = Colors { bg: color(t.background), fg: color(t.foreground), dim: color(t.dim), accent: color(t.accent), border: color(t.border) };
     (colors, monitor)
 }
@@ -132,10 +131,6 @@ pub fn run(config: Config) -> Result<(), String> {
         .window(window)
         .run()
         .map_err(|e| e.to_string())
-}
-
-fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 fn key_of(event: Event, status: event::Status, _id: window::Id) -> Option<Msg> {
@@ -274,16 +269,9 @@ impl State {
         let config = self.config.clone();
         let (tx, rx) = oneshot::channel();
         std::thread::spawn(move || {
-            let timeout = Duration::from_millis(config.engines.timeout_ms);
-            let anki = crate::anki::Anki::new(&config.anki, timeout);
-            let sound = crate::anki::pronunciation(&config.speech, timeout);
-            let notice = match Store::open(&config::history_path()) {
-                Ok(store) => {
-                    let report = crate::anki::sync(&anki, &store, &sound, now(), Some(id), Some(crate::anki::POPUP_LIMIT));
-                    crate::anki::star_notice(&report, id).unwrap_or_else(|| "Starred".to_string())
-                }
-                Err(e) => e.to_string(),
-            };
+            let report = crate::anki::send_starred(&config, id);
+            let notice =
+                crate::anki::star_notice(&report, id).or_else(|| report.failed.first().map(|(_, why)| why.clone())).unwrap_or_else(|| "Starred".to_string());
             let _ = tx.send(notice);
         });
         Task::perform(async move { rx.await.unwrap_or_else(|_| "Starred".to_string()) }, move |notice| Msg::Starred(id, true, notice))
@@ -423,7 +411,7 @@ impl State {
         if let Some(x) = t.examples.first() {
             col = col.push(self.label(format!("\u{201C}{x}\u{201D}"), c.dim).size(self.size * 0.92));
         }
-        let name = |code: &str| lang::info(code).map_or_else(|| code.to_string(), |i| i.name.to_lowercase());
+        let name = |code: &str| lang::name(code).to_lowercase();
         let mut pair = format!("{} \u{2192} {}", name(&t.source_lang), name(&t.target_lang));
         if !t.engine.is_empty() {
             pair.push_str(&format!("  \u{00B7}  {}", t.engine));
@@ -443,8 +431,7 @@ impl State {
 }
 
 fn day(unix: i64) -> String {
-    let utc = time::OffsetDateTime::from_unix_timestamp(unix).unwrap_or(time::OffsetDateTime::UNIX_EPOCH);
-    let local = time::UtcOffset::current_local_offset().map_or(utc, |o| utc.to_offset(o));
+    let local = crate::output::local_time(unix);
     let month = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"][local.month() as usize - 1];
     format!("{} {month} {}", local.day(), local.year())
 }

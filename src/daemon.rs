@@ -2,11 +2,11 @@ use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use x11rb::connection::Connection;
 use x11rb::protocol::Event;
-use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt as _, EventMask, Window};
+use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt as _, EventMask, KeyPressEvent, Window};
 use x11rb::rust_connection::RustConnection;
 
 use crate::app::MAX_INPUT_BYTES;
@@ -23,17 +23,11 @@ use crate::route;
 use crate::speech::Speaker;
 use crate::theme::{self, Theme};
 use crate::x11::overlay::{self, Capture, Gesture, Overlay};
-use crate::x11::{self, Atoms, Bindings, Clipboard, KeyIntent, Keymap, Monitor, PopupWindow, TypingKey, Which, X11Error};
+use crate::x11::{self, Atoms, Bindings, Clipboard, KeyIntent, Keymap, Monitor, PopupWindow, TypingKey, X11Error};
 
 const SELECTION_TIMEOUT: Duration = Duration::from_millis(300);
 const GRAB_ATTEMPTS: u32 = 40;
 const GAP: i16 = 12;
-const KEY_ESCAPE: u32 = 0xff1b;
-const KEY_RETURN: u32 = 0xff0d;
-const KEY_KP_ENTER: u32 = 0xff8d;
-const KEY_BACKSPACE: u32 = 0xff08;
-const KEY_UP: u32 = 0xff52;
-const KEY_DOWN: u32 = 0xff54;
 const CANCELLED: &str = "cancelled";
 const MIN_BOX_HEIGHT: u32 = 10;
 
@@ -130,16 +124,10 @@ struct Daemon {
     ocr: Option<OcrSession>,
 }
 
-fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
-}
-
 fn load_settings(conn: &RustConnection, root: Window, atoms: &Atoms, path: &Path, tx: &Sender<Msg>, waker: &Arc<Waker>) -> Result<Settings, DaemonError> {
     let env_lang = std::env::var("LANG").ok();
     let config = config::load(path, env_lang.as_deref())?;
-    let xres = theme::xresources(&x11::resource_text(conn, root, atoms));
-    let wal = if config.theme.pywal { std::fs::read_to_string(theme::pywal_path()).ok().and_then(|j| theme::pywal(&j)) } else { None };
-    let theme = theme::resolve(&config.colors, &xres, wal.as_ref());
+    let theme = theme::load(&config, &x11::resource_text(conn, root, atoms));
     let bindings = Bindings::from_config(&config.keys).map_err(DaemonError::Other)?;
     for w in bindings.warnings() {
         eprintln!("pock: warning: {w}");
@@ -497,7 +485,7 @@ impl Daemon {
                 true
             }
             Event::KeyPress(k) if k.event == id => {
-                if self.keymap.keysym(k.detail, false, 0) == KEY_ESCAPE {
+                if self.keymap.keysym(k.detail, false, 0) == x11::XK_ESCAPE {
                     self.cancel_ocr(CANCELLED);
                 }
                 true
@@ -509,19 +497,10 @@ impl Daemon {
 
     fn read_selection_text(&mut self) -> Result<Option<String>, DaemonError> {
         let mut events = Vec::new();
-        let primary = x11::read_selection(self.conn.as_ref(), self.control, &self.atoms, Which::Primary, SELECTION_TIMEOUT, MAX_INPUT_BYTES, &mut events);
-        self.pending.extend(events.drain(..));
-        let primary = primary?;
-        if primary.as_deref().is_some_and(|t| !t.trim().is_empty()) {
-            return Ok(primary);
-        }
-        let owner = self.conn.get_selection_owner(self.atoms.CLIPBOARD)?.reply().map_err(X11Error::from)?.owner;
-        if owner == self.control {
-            return Ok(self.clipboard.text().map(str::to_string));
-        }
-        let clipboard = x11::read_selection(self.conn.as_ref(), self.control, &self.atoms, Which::Clipboard, SELECTION_TIMEOUT, MAX_INPUT_BYTES, &mut events);
+        let text = x11::read_text(self.conn.as_ref(), self.control, &self.atoms, SELECTION_TIMEOUT, MAX_INPUT_BYTES, &mut events);
         self.pending.extend(events);
-        Ok(clipboard?)
+        let text = text?.filter(|t| !t.trim().is_empty());
+        Ok(text.or_else(|| self.clipboard.text().map(str::to_string)))
     }
 
     fn run(&mut self, effects: Vec<Effect>) {
@@ -578,7 +557,7 @@ impl Daemon {
                 if self.settings.config.history.enabled
                     && let Some(store) = &self.store
                 {
-                    let id = store.record(&t, origin, now()).map_err(|e| DaemonError::Other(e.to_string()))?;
+                    let id = store.record(&t, origin, crate::history::now()).map_err(|e| DaemonError::Other(e.to_string()))?;
                     let starred = store.get(id).ok().flatten().is_some_and(|e| e.starred);
                     let effects = self.controller.set_starred(starred, None);
                     self.run(effects);
@@ -625,9 +604,6 @@ impl Daemon {
         let tx = self.tx.clone();
         let waker = self.waker.clone();
         std::thread::spawn(move || {
-            let timeout = Duration::from_millis(config.engines.timeout_ms);
-            let anki = crate::anki::Anki::new(&config.anki, timeout);
-            let sound = crate::anki::pronunciation(&config.speech, timeout);
             loop {
                 let Some((popup, row)) = ({
                     let mut q = queue.lock().unwrap_or_else(|e| e.into_inner());
@@ -639,10 +615,7 @@ impl Daemon {
                 }) else {
                     return;
                 };
-                let report = match Store::open(&config::history_path()) {
-                    Ok(store) => crate::anki::sync(&anki, &store, &sound, now(), Some(row), Some(crate::anki::POPUP_LIMIT)),
-                    Err(e) => crate::anki::SyncReport { failed: vec![("history".to_string(), e.to_string())], ..Default::default() },
-                };
+                let report = crate::anki::send_starred(&config, row);
                 if tx.send(Msg::Anki(popup, row, report)).is_ok() {
                     waker.wake();
                 }
@@ -712,6 +685,49 @@ impl Daemon {
         self.run(effects);
     }
 
+    fn type_into(&mut self, editing: bool, input: PickerInput) {
+        let effects = if editing { self.controller.edit_input(input) } else { self.controller.picker_input(input) };
+        self.run(effects);
+    }
+
+    fn key_press(&mut self, k: &KeyPressEvent) {
+        let mods = u16::from(k.state);
+        let shift = mods & (x11::MOD_SHIFT | x11::MOD_LOCK) != 0;
+        let sym = self.keymap.keysym(k.detail, shift, 0);
+        let (picking, editing) = self.controller.popup().map_or((false, false), |p| (p.picker.is_some(), p.edit.is_some()));
+        if (picking || editing)
+            && let Some(chord) = x11::typing_chord(sym, mods)
+        {
+            if let TypingKey::Input(input) = chord {
+                self.type_into(editing, input);
+            }
+            return;
+        }
+        match x11::classify(sym, mods, self.settings.bindings.popup_chord(), self.settings.bindings.ocr_chord()) {
+            KeyIntent::Popup => {
+                if let Err(e) = self.open(None) {
+                    eprintln!("pock: {e}");
+                }
+            }
+            KeyIntent::Ocr => self.start_ocr(None, false),
+            KeyIntent::Foreign => {
+                let effects = self.controller.dismiss();
+                self.run(effects);
+            }
+            KeyIntent::Plain if picking || editing => {
+                let text_sym = self.keymap.keysym(k.detail, shift, x11::event_group(mods));
+                if let Some(input) = x11::typing_input(sym, text_sym) {
+                    self.type_into(editing, input);
+                }
+            }
+            KeyIntent::Plain => {
+                if let Some(action) = self.settings.bindings.action(sym) {
+                    self.act(action);
+                }
+            }
+        }
+    }
+
     fn handle_event(&mut self, ev: Event) -> Result<(), DaemonError> {
         if self.overlay_event(&ev) {
             return Ok(());
@@ -726,57 +742,7 @@ impl Daemon {
                     self.window.present(self.conn.as_ref(), &to_bgra(&f.pixmap), w, h)?;
                 }
             }
-            Event::KeyPress(k) if self.window.is_visible() => {
-                let mods = u16::from(k.state);
-                let shift = mods & (x11::MOD_SHIFT | x11::MOD_LOCK) != 0;
-                let sym = self.keymap.keysym(k.detail, shift, 0);
-                let (picking, editing) = self.controller.popup().map_or((false, false), |p| (p.picker.is_some(), p.edit.is_some()));
-                let typing = |c: &mut Controller, input: PickerInput| if editing { c.edit_input(input) } else { c.picker_input(input) };
-                if (picking || editing)
-                    && let Some(chord) = x11::typing_chord(sym, mods)
-                {
-                    if let TypingKey::Input(input) = chord {
-                        let effects = typing(&mut self.controller, input);
-                        self.run(effects);
-                    }
-                    return Ok(());
-                }
-                match x11::classify(sym, mods, self.settings.bindings.popup_chord(), self.settings.bindings.ocr_chord()) {
-                    KeyIntent::Popup => {
-                        if let Err(e) = self.open(None) {
-                            eprintln!("pock: {e}");
-                        }
-                        return Ok(());
-                    }
-                    KeyIntent::Ocr => {
-                        self.start_ocr(None, false);
-                        return Ok(());
-                    }
-                    KeyIntent::Foreign => {
-                        let effects = self.controller.dismiss();
-                        self.run(effects);
-                        return Ok(());
-                    }
-                    KeyIntent::Plain => {}
-                }
-                if picking || editing {
-                    let text_sym = self.keymap.keysym(k.detail, shift, x11::event_group(mods));
-                    let input = match sym {
-                        KEY_ESCAPE => Some(PickerInput::Cancel),
-                        KEY_RETURN | KEY_KP_ENTER => Some(PickerInput::Enter),
-                        KEY_BACKSPACE => Some(PickerInput::Backspace),
-                        KEY_UP => Some(PickerInput::Up),
-                        KEY_DOWN => Some(PickerInput::Down),
-                        _ => x11::keysym_char(text_sym).map(PickerInput::Char),
-                    };
-                    if let Some(input) = input {
-                        let effects = typing(&mut self.controller, input);
-                        self.run(effects);
-                    }
-                } else if let Some(action) = self.settings.bindings.action(sym) {
-                    self.act(action);
-                }
-            }
+            Event::KeyPress(k) if self.window.is_visible() => self.key_press(&k),
             Event::ButtonPress(b) if b.event == self.window.id && self.window.is_visible() => match b.detail {
                 4 => self.act(Action::ScrollUp),
                 5 => self.act(Action::ScrollDown),

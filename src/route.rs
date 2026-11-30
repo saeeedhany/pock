@@ -32,7 +32,7 @@ impl RouteError {
 }
 
 fn same_language_message(code: &str) -> String {
-    let name = lang::info(code).map_or(code, |i| i.name);
+    let name = lang::name(code);
     format!("This text is already {name}. Set a second language as secondary under [languages] in ~/.config/pock/config.toml.")
 }
 

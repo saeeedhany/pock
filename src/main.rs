@@ -1,13 +1,13 @@
 use std::io::{IsTerminal, Read, Write};
 use std::process::ExitCode;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
 use clap::Parser;
 use pock::app::{self, AppError, Ctx, TranslateOpts};
 use pock::cli::{AnkiCommand, Cli, Command, ExportFormat, HistoryArgs, HistoryCommand, ListArgs, ProviderArg, SpeakArgs, TranslateArgs};
 use pock::config::{self, Config};
 use pock::engine;
-use pock::history::{Query, Store};
+use pock::history::{Query, Store, now};
 use pock::ipc::{self, IpcError, Request, Response};
 use pock::lang;
 use pock::output::HistoryFormat;
@@ -52,21 +52,20 @@ fn run_client(req: &Request) -> Result<(), AppError> {
     reply(r)
 }
 
-fn run_popup(text: Option<String>) -> Result<(), AppError> {
+fn send_starting_daemon(req: &Request, timeout: Option<Duration>) -> Result<Response, AppError> {
     let socket = ipc::socket_path();
-    let exe = std::env::current_exe()?;
-    ipc::ensure_daemon(&socket, &exe, Duration::from_secs(3)).map_err(ipc_error)?;
-    let r = ipc::send(&socket, &Request::Popup { text }, Some(Duration::from_secs(5))).map_err(ipc_error)?;
-    reply(r)
+    ipc::ensure_daemon(&socket, &std::env::current_exe()?, Duration::from_secs(3)).map_err(ipc_error)?;
+    ipc::send(&socket, req, timeout).map_err(ipc_error)
+}
+
+fn run_popup(text: Option<String>) -> Result<(), AppError> {
+    reply(send_starting_daemon(&Request::Popup { text }, Some(Duration::from_secs(5)))?)
 }
 
 fn run_ocr(print: bool, out: &mut impl Write) -> Result<(), AppError> {
-    let socket = ipc::socket_path();
-    let exe = std::env::current_exe()?;
-    ipc::ensure_daemon(&socket, &exe, Duration::from_secs(3)).map_err(ipc_error)?;
     let timeout = if print { None } else { Some(Duration::from_secs(5)) };
-    let r = ipc::send(&socket, &Request::Ocr { print }, timeout).map_err(ipc_error)?;
-    let text = r.text.clone();
+    let mut r = send_starting_daemon(&Request::Ocr { print }, timeout)?;
+    let text = r.text.take();
     reply(r)?;
     if let Some(text) = text {
         writeln!(out, "{text}")?;
@@ -84,10 +83,6 @@ fn run_archive() -> Result<(), AppError> {
 
 fn run_daemon() -> Result<(), AppError> {
     pock::daemon::run(&config::config_path(), &ipc::socket_path()).map_err(|e| AppError::Input(e.to_string()))
-}
-
-fn now() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
 
 fn load_config() -> Result<Config, AppError> {
@@ -149,10 +144,6 @@ fn open_store(config: &Config) -> Option<Store> {
     }
 }
 
-fn read_input(args: &TranslateArgs) -> Result<String, AppError> {
-    read_words(&args.text)
-}
-
 fn read_words(words: &[String]) -> Result<String, AppError> {
     if !words.is_empty() {
         return Ok(words.join(" "));
@@ -194,7 +185,7 @@ fn run_translate(args: TranslateArgs, out: &mut dyn Write) -> Result<(), AppErro
     };
     let target = args.to.as_deref().map(app::language_flag).transpose()?;
     let chain = engine::build_chain(&config.engines, args.engine.as_deref())?;
-    let input = read_input(&args)?;
+    let input = read_words(&args.text)?;
     let record = !args.no_history;
     let fresh = args.fresh || args.engine.is_some();
     let store = if record || !fresh { open_store(&config) } else { None };
