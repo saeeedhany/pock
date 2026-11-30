@@ -48,6 +48,14 @@ fn wait_new_value(conn: &impl Connection, window: Window, property: Atom, deadli
     Ok(false)
 }
 
+pub fn watch_primary(conn: &impl Connection, window: Window, atoms: &Atoms) -> Result<(), X11Error> {
+    use x11rb::protocol::xfixes::{ConnectionExt as _, SelectionEventMask};
+    conn.xfixes_query_version(5, 0)?.reply()?;
+    conn.xfixes_select_selection_input(window, atoms.PRIMARY, SelectionEventMask::SET_SELECTION_OWNER)?;
+    conn.flush()?;
+    Ok(())
+}
+
 fn decode(bytes: &[u8], latin1: bool) -> String {
     if latin1 { bytes.iter().map(|&b| b as char).collect() } else { String::from_utf8_lossy(bytes).into_owned() }
 }

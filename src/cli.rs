@@ -23,6 +23,11 @@ pub enum Command {
         #[arg(long, help = "Print the text instead of translating it")]
         print: bool,
     },
+    #[command(about = "Turn translate on select on or off (toggles when no state is given)")]
+    Select {
+        #[arg(value_enum, default_value = "toggle")]
+        state: SelectState,
+    },
     #[command(about = "Pronounce text")]
     Speak(SpeakArgs),
     #[command(about = "Reload the daemon's configuration")]
@@ -137,6 +142,13 @@ pub struct SpeakArgs {
     pub lang: Option<String>,
     #[arg(long, value_enum, help = "Speech provider (default: from config)")]
     pub provider: Option<ProviderArg>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum SelectState {
+    On,
+    Off,
+    Toggle,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]

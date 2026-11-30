@@ -13,6 +13,7 @@ pub mod ocr;
 pub mod output;
 pub mod popup;
 pub mod route;
+pub mod select;
 pub mod speech;
 pub mod theme;
 pub mod x11;

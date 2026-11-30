@@ -1406,3 +1406,120 @@ fn a_waiting_word_goes_with_the_next_star() {
     assert!(wait_until(5000, || added("good night") && added("good evening")), "{:?}", bodies.lock().unwrap());
     xdotool(&["key", "Escape"]);
 }
+
+fn select_daemon() -> Daemon {
+    let d = Daemon::start();
+    let path = d.dir.path().join("config/pock/config.toml");
+    let mut config = std::fs::read_to_string(&path).unwrap();
+    config.push_str("[select]\nenabled = true\ndelay_ms = 50\n");
+    std::fs::write(&path, config).unwrap();
+    assert!(d.run(&["reload"]).status.success());
+    d
+}
+
+fn keyboard_free() -> bool {
+    let (conn, screen) = connect();
+    let root = conn.setup().roots[screen].root;
+    can_grab(&conn, root).1
+}
+
+#[test]
+#[ignore]
+fn selecting_text_shows_a_peek_that_leaves_the_keyboard_alone() {
+    let d = select_daemon();
+    xdotool(&["mousemove", "300", "300"]);
+    set_primary("good morning");
+    assert!(wait_until(3000, || viewable_pock_windows() == 1), "no peek appeared");
+    assert!(wait_until(8000, || d.history().contains("good morning")), "history: {}", d.history());
+    assert!(keyboard_free(), "the peek took the keyboard");
+    xdotool(&["key", "a"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0), "a key press did not close the peek");
+}
+
+#[test]
+#[ignore]
+fn select_is_off_until_turned_on() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    set_primary("hello there");
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(viewable_pock_windows(), 0);
+    let out = d.run(&["select"]);
+    assert_eq!(String::from_utf8_lossy(&out.stdout), "translate on select is on\n");
+    set_primary("good evening");
+    assert!(wait_until(3000, || viewable_pock_windows() == 1), "no peek after pock select");
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+    assert_eq!(String::from_utf8_lossy(&d.run(&["select", "off"]).stdout), "translate on select is off\n");
+    set_primary("see you later");
+    std::thread::sleep(Duration::from_millis(700));
+    assert_eq!(viewable_pock_windows(), 0);
+}
+
+#[test]
+#[ignore]
+fn clicking_a_peek_makes_it_a_full_popup() {
+    let _d = select_daemon();
+    xdotool(&["mousemove", "300", "300"]);
+    set_primary("good morning");
+    assert!(wait_until(3000, || viewable_pock_windows() == 1));
+    let (x, y) = pock_geometry().unwrap();
+    let (cx, cy) = ((x + 40).to_string(), (y + 14).to_string());
+    xdotool(&["mousemove", &cx, &cy, "click", "1"]);
+    assert!(wait_until(500, || !keyboard_free()), "the clicked peek did not take the keyboard");
+    assert_eq!(viewable_pock_windows(), 1);
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+}
+
+#[test]
+#[ignore]
+fn a_held_button_waits_for_the_selection_to_settle() {
+    let _d = select_daemon();
+    xdotool(&["mousemove", "300", "300", "mousedown", "1"]);
+    set_primary("good night");
+    std::thread::sleep(Duration::from_millis(500));
+    assert_eq!(viewable_pock_windows(), 0, "the peek opened while the button was held");
+    xdotool(&["mouseup", "1"]);
+    assert!(wait_until(3000, || viewable_pock_windows() == 1), "no peek after the button came up");
+    xdotool(&["key", "Escape"]);
+}
+
+#[test]
+#[ignore]
+fn selecting_in_a_terminal_shows_nothing() {
+    let _d = select_daemon();
+    let (conn, screen) = connect();
+    let root = conn.setup().roots[screen].root;
+    let atoms = Atoms::new(&conn).unwrap().reply().unwrap();
+    let term = conn.generate_id().unwrap();
+    conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT, term, root, 0, 0, 10, 10, 0, WindowClass::INPUT_OUTPUT, x11rb::COPY_FROM_PARENT, &CreateWindowAux::new())
+        .unwrap();
+    conn.change_property8(PropMode::REPLACE, term, AtomEnum::WM_CLASS, AtomEnum::STRING, b"xterm\0XTerm\0").unwrap();
+    conn.change_property32(PropMode::REPLACE, root, atoms._NET_ACTIVE_WINDOW, AtomEnum::WINDOW, &[term]).unwrap();
+    conn.sync().unwrap();
+    xdotool(&["mousemove", "300", "300"]);
+    set_primary("good morning");
+    std::thread::sleep(Duration::from_millis(700));
+    let shown = viewable_pock_windows();
+    conn.delete_property(root, atoms._NET_ACTIVE_WINDOW).unwrap();
+    conn.sync().unwrap();
+    assert_eq!(shown, 0, "a peek opened over a terminal");
+    set_primary("good day");
+    assert!(wait_until(3000, || viewable_pock_windows() == 1), "no peek once the terminal lost focus");
+    xdotool(&["key", "Escape"]);
+}
+
+#[test]
+#[ignore]
+fn a_full_popup_is_not_replaced_by_a_selection() {
+    let d = select_daemon();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    set_primary("good morning");
+    std::thread::sleep(Duration::from_millis(700));
+    assert!(!d.history().contains("good morning"), "history: {}", d.history());
+    assert!(!keyboard_free());
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+}

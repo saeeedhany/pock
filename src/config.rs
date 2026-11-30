@@ -17,7 +17,33 @@ pub struct Config {
     pub keys: KeysConfig,
     pub ocr: OcrConfig,
     pub anki: AnkiConfig,
+    pub select: SelectConfig,
 }
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct SelectConfig {
+    pub enabled: bool,
+    pub delay_ms: u64,
+    pub max_chars: usize,
+    pub ignore: Vec<String>,
+}
+
+pub const TERMINALS: &[&str] = &[
+    "st-256color",
+    "St",
+    "Alacritty",
+    "kitty",
+    "XTerm",
+    "UXTerm",
+    "URxvt",
+    "foot",
+    "org.wezfurlong.wezterm",
+    "com.mitchellh.ghostty",
+    "Gnome-terminal",
+    "konsole",
+    "xfce4-terminal",
+    "Tilix",
+];
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct AnkiConfig {
@@ -170,6 +196,16 @@ struct RawConfig {
     keys: Option<KeysConfig>,
     ocr: Option<RawOcr>,
     anki: Option<RawAnki>,
+    select: Option<RawSelect>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSelect {
+    enabled: Option<bool>,
+    delay_ms: Option<u64>,
+    max_chars: Option<usize>,
+    ignore: Option<Vec<String>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -260,6 +296,7 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
         keys: KeysConfig::default(),
         ocr: OcrConfig { languages: vec!["eng".into(), "ara".into()], scale: 2 },
         anki: AnkiConfig { enabled: false, url: "http://127.0.0.1:8765".into(), deck: "pock".into(), key: None },
+        select: SelectConfig { enabled: false, delay_ms: 350, max_chars: 400, ignore: TERMINALS.iter().map(|t| t.to_string()).collect() },
     }
 }
 
@@ -335,6 +372,28 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
                 return Err(invalid("ocr.scale must be between 1 and 4"));
             }
             config.ocr.scale = scale;
+        }
+    }
+
+    if let Some(s) = raw.select {
+        let select = &mut config.select;
+        if let Some(enabled) = s.enabled {
+            select.enabled = enabled;
+        }
+        if let Some(delay) = s.delay_ms {
+            if delay > 5000 {
+                return Err(invalid("select.delay_ms must be between 0 and 5000"));
+            }
+            select.delay_ms = delay;
+        }
+        if let Some(max) = s.max_chars {
+            if !(1..=crate::app::MAX_INPUT_BYTES).contains(&max) {
+                return Err(ConfigError::Invalid(format!("select.max_chars must be between 1 and {}", crate::app::MAX_INPUT_BYTES)));
+            }
+            select.max_chars = max;
+        }
+        if let Some(ignore) = s.ignore {
+            select.ignore = ignore.into_iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
         }
     }
 
@@ -472,6 +531,19 @@ mod tests {
         assert!(c.enabled);
         assert_eq!(c.deck, "Words");
         assert!(parse("[anki]\nurl = \"localhost:8765\"\n", None).is_err());
+    }
+
+    #[test]
+    fn select_defaults_and_parse() {
+        let d = defaults(None).select;
+        assert!(!d.enabled);
+        assert_eq!((d.delay_ms, d.max_chars), (350, 400));
+        assert!(d.ignore.iter().any(|c| c == "Alacritty"));
+        let c = parse("[select]\nenabled = true\ndelay_ms = 0\nmax_chars = 80\nignore = [\" Emacs \", \"\"]\n", None).unwrap().select;
+        assert_eq!(c, SelectConfig { enabled: true, delay_ms: 0, max_chars: 80, ignore: vec!["Emacs".into()] });
+        assert!(parse("[select]\ndelay_ms = 9000\n", None).unwrap_err().to_string().contains("select.delay_ms"));
+        assert!(parse("[select]\nmax_chars = 0\n", None).unwrap_err().to_string().contains("select.max_chars"));
+        assert!(parse("[select]\nauto = true\n", None).is_err());
     }
 
     #[test]

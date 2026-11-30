@@ -162,7 +162,7 @@ pub fn select_raw_buttons(conn: &impl Connection, root: Window) -> Result<(), X1
 }
 
 pub fn set_raw_motion(conn: &impl Connection, root: Window, on: bool) -> Result<(), X11Error> {
-    let mask = if on { XIEventMask::RAW_BUTTON_PRESS | XIEventMask::RAW_MOTION } else { XIEventMask::RAW_BUTTON_PRESS };
+    let mask = if on { XIEventMask::RAW_BUTTON_PRESS | XIEventMask::RAW_MOTION | XIEventMask::RAW_KEY_PRESS } else { XIEventMask::RAW_BUTTON_PRESS };
     conn.xinput_xi_select_events(root, &[xinput::EventMask { deviceid: xinput::Device::ALL_MASTER.into(), mask: vec![mask] }])?;
     conn.flush()?;
     Ok(())

@@ -71,7 +71,7 @@ fn lower(sym: u32) -> u32 {
     if (0x41..=0x5a).contains(&sym) { sym + 0x20 } else { sym }
 }
 
-fn is_modifier(keysym: u32) -> bool {
+pub fn is_modifier(keysym: u32) -> bool {
     matches!(keysym, 0xffe1..=0xffee | 0xfe01..=0xfe13 | 0xff7e)
 }
 

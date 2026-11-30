@@ -420,6 +420,12 @@ impl Controller {
         vec![Effect::Redraw]
     }
 
+    pub fn pin(&mut self) {
+        if let Some(p) = self.popup.as_mut() {
+            p.pinned = true;
+        }
+    }
+
     pub fn current_id(&self) -> Option<u64> {
         self.popup.as_ref().map(|p| p.id)
     }
@@ -820,6 +826,19 @@ mod tests {
         c.translated(id, Ok(ready("hello", "en", "ar")));
         c.action(Action::Edit);
         c.edit_input(PickerInput::Enter);
+        assert!(c.popup().unwrap().pinned);
+    }
+
+    #[test]
+    fn pin_holds_the_popup_without_a_redraw() {
+        let mut c = Controller::default();
+        c.pin();
+        assert!(c.popup().is_none());
+        c.open(Some("hello".into()));
+        c.pin();
+        assert!(c.popup().unwrap().pinned);
+        let id = c.current_id().unwrap();
+        c.translated(id, Ok(ready("hello", "en", "ar")));
         assert!(c.popup().unwrap().pinned);
     }
 

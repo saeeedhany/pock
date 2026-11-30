@@ -8,12 +8,12 @@ pub mod window;
 
 pub use atoms::Atoms;
 pub use clipboard::Clipboard;
-pub use display::{Monitor, clamp, compositor_running, monitor_at, monitors, place, pointer, resource_text};
+pub use display::{Monitor, buttons_held, clamp, compositor_running, focused_classes, monitor_at, monitors, place, pointer, resource_text, wm_class};
 pub use keys::{
-    Bindings, KeyIntent, Keymap, MOD_CONTROL, MOD_LOCK, MOD_SHIFT, TypingKey, XK_ESCAPE, classify, event_group, key_name_to_keysym, keysym_char, parse_chord,
-    typing_chord, typing_input, use_xkb, watch_keymap,
+    Bindings, KeyIntent, Keymap, MOD_CONTROL, MOD_LOCK, MOD_SHIFT, TypingKey, XK_ESCAPE, classify, event_group, is_modifier, key_name_to_keysym, keysym_char,
+    parse_chord, typing_chord, typing_input, use_xkb, watch_keymap,
 };
-pub use selection::{Which, read_selection, read_text};
+pub use selection::{Which, read_selection, read_text, watch_primary};
 pub use window::{PopupWindow, create_control_window, grab_keyboard, put_image_bands, select_raw_buttons, set_raw_motion, ungrab_keyboard};
 
 #[derive(Debug, thiserror::Error)]

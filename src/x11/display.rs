@@ -1,6 +1,6 @@
 use x11rb::connection::Connection;
 use x11rb::protocol::randr::ConnectionExt as _;
-use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, Window};
+use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, KeyButMask, Window};
 
 use crate::x11::{Atoms, X11Error};
 
@@ -62,6 +62,31 @@ pub fn monitors(conn: &impl Connection, root: Window) -> Result<Vec<Monitor>, X1
 pub fn pointer(conn: &impl Connection, root: Window) -> Result<(i16, i16), X11Error> {
     let r = conn.query_pointer(root)?.reply()?;
     Ok((r.root_x, r.root_y))
+}
+
+pub fn buttons_held(conn: &impl Connection, root: Window) -> Result<bool, X11Error> {
+    let mask = conn.query_pointer(root)?.reply()?.mask;
+    Ok(mask.intersects(KeyButMask::BUTTON1 | KeyButMask::BUTTON2 | KeyButMask::BUTTON3))
+}
+
+pub fn wm_class(value: &[u8]) -> Vec<String> {
+    value.split(|b| *b == 0).filter(|p| !p.is_empty()).map(|p| String::from_utf8_lossy(p).into_owned()).collect()
+}
+
+pub fn focused_classes(conn: &impl Connection, root: Window, atoms: &Atoms) -> Result<Vec<String>, X11Error> {
+    let active = conn.get_property(false, root, atoms._NET_ACTIVE_WINDOW, AtomEnum::WINDOW, 0, 1)?.reply()?.value32().and_then(|mut v| v.next());
+    let mut window = match active {
+        Some(w) if w != x11rb::NONE => w,
+        _ => conn.get_input_focus()?.reply()?.focus,
+    };
+    while window > 1 && window != root {
+        let class = wm_class(&conn.get_property(false, window, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 256)?.reply()?.value);
+        if !class.is_empty() {
+            return Ok(class);
+        }
+        window = conn.query_tree(window)?.reply()?.parent;
+    }
+    Ok(Vec::new())
 }
 
 pub fn compositor_running(conn: &impl Connection, screen: usize) -> Result<bool, X11Error> {

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use clap::Parser;
 use pock::app::{self, AppError, Ctx, TranslateOpts};
-use pock::cli::{AnkiCommand, Cli, Command, ExportFormat, HistoryArgs, HistoryCommand, ListArgs, ProviderArg, SpeakArgs, TranslateArgs};
+use pock::cli::{AnkiCommand, Cli, Command, ExportFormat, HistoryArgs, HistoryCommand, ListArgs, ProviderArg, SelectState, SpeakArgs, TranslateArgs};
 use pock::config::{self, Config};
 use pock::engine;
 use pock::history::{Query, Store, now};
@@ -25,6 +25,7 @@ fn main() -> ExitCode {
         Command::Daemon => run_daemon(),
         Command::Popup { text } => run_popup(text),
         Command::Ocr { print } => run_ocr(print, &mut out),
+        Command::Select { state } => run_select(state, &mut out),
         Command::Speak(args) => run_speak(args),
         Command::Reload => run_client(&Request::Reload),
         Command::Quit => run_client(&Request::Quit),
@@ -70,6 +71,19 @@ fn run_ocr(print: bool, out: &mut impl Write) -> Result<(), AppError> {
     if let Some(text) = text {
         writeln!(out, "{text}")?;
     }
+    Ok(())
+}
+
+fn run_select(state: SelectState, out: &mut impl Write) -> Result<(), AppError> {
+    let on = match state {
+        SelectState::On => Some(true),
+        SelectState::Off => Some(false),
+        SelectState::Toggle => None,
+    };
+    let mut r = send_starting_daemon(&Request::Select { on }, Some(Duration::from_secs(5)))?;
+    let now = r.text.take();
+    reply(r)?;
+    writeln!(out, "translate on select is {}", now.as_deref().unwrap_or("unknown"))?;
     Ok(())
 }
 

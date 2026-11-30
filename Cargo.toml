@@ -28,12 +28,12 @@ unicode-normalization = "0.1"
 rodio = { version = "0.23", default-features = false, features = ["playback", "mp3"] }
 tiny-skia = "0.12"
 cosmic-text = "0.19"
-x11rb = { version = "0.14", features = ["randr", "xinput", "xkb"] }
+x11rb = { version = "0.14", features = ["randr", "xfixes", "xinput", "xkb"] }
 base64 = "0.22"
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "x11", "crisp", "thread-pool"] }
 
 [dev-dependencies]
-x11rb = { version = "0.14", features = ["randr", "xinput", "xkb", "xtest"] }
+x11rb = { version = "0.14", features = ["randr", "xfixes", "xinput", "xkb", "xtest"] }
 assert_cmd = "2"
 predicates = "3"
 tempfile = "3"

@@ -59,7 +59,7 @@ super + t
 
 `pock popup` starts the daemon the first time if it is not running. To have it ready from login, add `pock daemon &` to `.xinitrc` or your autostart.
 
-The popup translates whatever is highlighted (the primary selection, or the clipboard when nothing is highlighted). It never appears on its own, and it never touches your clipboard unless you copy.
+The popup translates whatever is highlighted (the primary selection, or the clipboard when nothing is highlighted). It never touches your clipboard unless you copy, and it only appears on its own when you turn on translate on select (below).
 
 The popup follows the mouse, a little below and to the right of it, so moving the mouse moves it off the text you are reading. Press `space` to pin it where it is; a small dot in the header shows it is pinned. A pinned popup can be dragged anywhere with the left mouse button. Press `space` again and it follows the mouse once more. Every new popup starts out following.
 
@@ -128,6 +128,26 @@ accent = "#e5a50a"
 The roles are `background`, `foreground`, `dim`, `accent` and `border`. Colours come from `[colors]` first, then Xresources (`pock.background`, `pock.accent` and so on), then pywal (`wal/colors.json` under `$XDG_CACHE_HOME`, usually `~/.cache`), then the generic Xresources `*.background`, `*.foreground`, `*.color4` and `*.color8`, and finally built in defaults. Rounded corners need a compositor such as picom; without one the popup is square. Set `provider = "espeak"` to pronounce offline with espeak-ng.
 
 After changing the config, run `pock reload`. `pock quit` stops the daemon.
+
+## Translate on select
+
+Turn it on and the popup appears by itself a moment after you highlight text, with no shortcut:
+
+```sh
+pock select on      # or off; plain `pock select` toggles
+```
+
+Bind `pock select` to a key to flip it whenever you like. To have it on from the start, set it in the config:
+
+```toml
+[select]
+enabled = true
+delay_ms = 350      # wait after the mouse button comes up
+max_chars = 400     # longer selections are left alone
+ignore = ["Emacs"]  # window classes where nothing shows; replaces the built in terminal list
+```
+
+This popup is a peek: it stays where it opened and leaves the keyboard with your program, so you can keep typing. Any key press or a click outside closes it. Click it to make it a full popup with all the popup keys. Without `ignore`, nothing shows in common terminals (st, Alacritty, kitty, xterm, urxvt, foot, WezTerm, Ghostty and others), where selecting usually means copying; set `ignore = []` to allow them. `xprop WM_CLASS` tells you a window's class.
 
 ## Text on screen
 

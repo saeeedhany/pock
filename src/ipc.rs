@@ -22,6 +22,10 @@ pub enum Request {
         #[serde(default)]
         print: bool,
     },
+    Select {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        on: Option<bool>,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -221,6 +225,12 @@ mod tests {
         });
         assert_eq!(send(&p, &Request::Ocr { print: true }, None).unwrap().text.as_deref(), Some("late"));
         assert!(send(&p, &Request::Ocr { print: true }, Some(Duration::from_millis(50))).is_err());
+    }
+
+    #[test]
+    fn select_wire_format() {
+        assert_eq!(serde_json::to_string(&Request::Select { on: Some(true) }).unwrap(), r#"{"cmd":"select","on":true}"#);
+        assert_eq!(serde_json::from_str::<Request>(r#"{"cmd":"select"}"#).unwrap(), Request::Select { on: None });
     }
 
     #[test]
