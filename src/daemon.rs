@@ -32,6 +32,8 @@ const GAP: i16 = 12;
 const CANCELLED: &str = "cancelled";
 const MIN_BOX_HEIGHT: u32 = 10;
 const HELD_RECHECK: Duration = Duration::from_millis(100);
+const UNCOVER: Duration = Duration::from_millis(120);
+const NO_WINDOW: &str = "No window to read here";
 
 #[derive(Debug, thiserror::Error)]
 pub enum DaemonError {
@@ -194,7 +196,7 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
         if req == Request::Ping {
             return Response::ok();
         }
-        let waits = matches!(req, Request::Ocr { print: true });
+        let waits = matches!(req, Request::Ocr { print: true } | Request::Window { print: true });
         let (reply_tx, reply_rx) = channel();
         if ipc_tx.send(Msg::Ipc(req, reply_tx)).is_err() {
             return Response::error("daemon is shutting down");
@@ -271,6 +273,7 @@ impl Daemon {
         while let Ok(msg) = self.rx.try_recv() {
             match msg {
                 Msg::Ipc(Request::Ocr { print }, reply) => self.start_ocr(Some(reply), print),
+                Msg::Ipc(Request::Window { print }, reply) => self.read_window(Some(reply), print),
                 Msg::Ipc(req, reply) => {
                     let quit = req == Request::Quit;
                     if quit && self.ocr.is_some() {
@@ -328,7 +331,7 @@ impl Daemon {
                 }
                 Err(e) => Response::error(e.to_string()),
             },
-            Request::Ocr { .. } => Response::error("bad request"),
+            Request::Ocr { .. } | Request::Window { .. } => Response::error("bad request"),
             Request::Select { on } => {
                 self.select_on = on.unwrap_or(!self.select_on);
                 Response::text(if self.select_on { "on" } else { "off" })
@@ -494,6 +497,46 @@ impl Daemon {
             }
             Gesture::Box(r) => (r, None),
         };
+        self.recognise(capture, region, click, reply, release);
+    }
+
+    fn read_window(&mut self, reply: Option<Sender<Response>>, print: bool) {
+        let reply = match reply {
+            Some(r) if !print => {
+                let _ = r.send(Response::ok());
+                None
+            }
+            other => other,
+        };
+        if self.ocr.is_some() {
+            return self.ocr_failed(reply, "the screen is already frozen".to_string());
+        }
+        if self.window.is_visible() {
+            let effects = self.controller.dismiss();
+            self.run(effects);
+            std::thread::sleep(UNCOVER);
+        }
+        match self.window_capture() {
+            Ok((capture, region, pointer)) => self.recognise(capture, region, None, reply, pointer),
+            Err(e) => self.ocr_failed(reply, e.to_string()),
+        }
+    }
+
+    fn window_capture(&mut self) -> Result<(Capture, Region, (i16, i16)), DaemonError> {
+        let conn = self.conn.as_ref();
+        let window = x11::target_window(conn, self.root, &self.atoms)?.ok_or_else(|| DaemonError::Other(NO_WINDOW.to_string()))?;
+        let (x, y, w, h) = x11::window_rect(conn, window, self.root)?;
+        let capture = overlay::capture_root(conn, self.root)?;
+        let (x0, y0) = (x.max(0), y.max(0));
+        let (x1, y1) = ((x + w as i32).min(capture.width as i32), (y + h as i32).min(capture.height as i32));
+        if x1 <= x0 || y1 <= y0 {
+            return Err(DaemonError::Other(NO_WINDOW.to_string()));
+        }
+        let pointer = x11::pointer(conn, self.root)?;
+        Ok((capture, Region { x: x0, y: y0, w: (x1 - x0) as u32, h: (y1 - y0) as u32 }, pointer))
+    }
+
+    fn recognise(&mut self, capture: Capture, region: Region, click: Option<(i32, i32)>, reply: Option<Sender<Response>>, at: (i16, i16)) {
         let cfg = self.settings.config.ocr.clone();
         match reply {
             Some(r) => {
@@ -507,7 +550,7 @@ impl Daemon {
                 });
             }
             None => {
-                let shown = self.place_at(release).and_then(|()| {
+                let shown = self.place_at(at).and_then(|()| {
                     let effects = self.controller.reading();
                     self.show_popup(effects)
                 });

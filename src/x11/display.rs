@@ -89,6 +89,34 @@ pub fn focused_classes(conn: &impl Connection, root: Window, atoms: &Atoms) -> R
     Ok(Vec::new())
 }
 
+pub fn target_window(conn: &impl Connection, root: Window, atoms: &Atoms) -> Result<Option<Window>, X11Error> {
+    let active = conn.get_property(false, root, atoms._NET_ACTIVE_WINDOW, AtomEnum::WINDOW, 0, 1)?.reply()?.value32().and_then(|mut v| v.next());
+    let start = match active {
+        Some(w) if w != x11rb::NONE => w,
+        _ => match conn.get_input_focus()?.reply()?.focus {
+            f if f > 1 && f != root => f,
+            _ => conn.query_pointer(root)?.reply()?.child,
+        },
+    };
+    if start == x11rb::NONE {
+        return Ok(None);
+    }
+    let mut window = start;
+    loop {
+        let parent = conn.query_tree(window)?.reply()?.parent;
+        if parent == root || parent == x11rb::NONE {
+            return Ok(Some(window));
+        }
+        window = parent;
+    }
+}
+
+pub fn window_rect(conn: &impl Connection, window: Window, root: Window) -> Result<(i32, i32, u32, u32), X11Error> {
+    let geo = conn.get_geometry(window)?.reply()?;
+    let at = conn.translate_coordinates(window, root, 0, 0)?.reply()?;
+    Ok((i32::from(at.dst_x), i32::from(at.dst_y), u32::from(geo.width), u32::from(geo.height)))
+}
+
 pub fn compositor_running(conn: &impl Connection, screen: usize) -> Result<bool, X11Error> {
     let name = format!("_NET_WM_CM_S{screen}");
     let atom = conn.intern_atom(false, name.as_bytes())?.reply()?.atom;

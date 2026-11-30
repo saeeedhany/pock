@@ -1534,3 +1534,67 @@ fn popup_to_translates_into_that_language() {
     xdotool(&["key", "Escape"]);
     assert!(!d.run(&["popup", "--text", "hi", "--to", "xx"]).status.success());
 }
+
+fn window_cmd(d: &Daemon, print: bool) -> (bool, String, String) {
+    let mut args = vec!["window"];
+    if print {
+        args.push("--print");
+    }
+    let out = d.run(&args);
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+#[test]
+#[ignore]
+fn window_print_reads_the_window_under_the_pointer() {
+    let text = show_text("Good morning");
+    let d = Daemon::start();
+    xdotool(&["mousemove", &text.centre.0.to_string(), &text.centre.1.to_string()]);
+    let (ok, out, err) = window_cmd(&d, true);
+    assert!(ok, "{err}");
+    assert_eq!(out.trim(), "Good morning");
+}
+
+#[test]
+#[ignore]
+fn window_translates_into_the_popup_after_closing_one_already_open() {
+    let text = show_text("Good morning");
+    let d = Daemon::start();
+    xdotool(&["mousemove", &text.centre.0.to_string(), &text.centre.1.to_string()]);
+    assert!(d.run(&["popup", "--text", "hello"]).status.success());
+    let (ok, _, err) = window_cmd(&d, false);
+    assert!(ok, "{err}");
+    let json = || String::from_utf8(d.run(&["history", "--json"]).stdout).unwrap();
+    assert!(wait_until(8000, || json().contains("Good morning")), "{}", json());
+    assert!(json().contains("\"origin\":\"ocr\""));
+    assert_eq!(viewable_pock_windows(), 1);
+    xdotool(&["key", "Escape"]);
+    assert!(wait_until(500, || viewable_pock_windows() == 0));
+}
+
+#[test]
+#[ignore]
+fn window_with_nothing_under_the_pointer_says_so() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "1500", "900"]);
+    let (ok, _, err) = window_cmd(&d, true);
+    assert!(!ok);
+    assert!(err.contains("No window to read here"), "{err}");
+}
+
+#[test]
+#[ignore]
+fn window_reads_the_active_window_even_with_the_pointer_elsewhere() {
+    let text = show_text("Good evening");
+    let d = Daemon::start();
+    let atoms = Atoms::new(&text.conn).unwrap().reply().unwrap();
+    let root = text.conn.setup().roots[0].root;
+    text.conn.change_property32(PropMode::REPLACE, root, atoms._NET_ACTIVE_WINDOW, AtomEnum::WINDOW, &[text.id]).unwrap();
+    text.conn.sync().unwrap();
+    xdotool(&["mousemove", "1500", "900"]);
+    let (ok, out, err) = window_cmd(&d, true);
+    text.conn.delete_property(root, atoms._NET_ACTIVE_WINDOW).unwrap();
+    text.conn.sync().unwrap();
+    assert!(ok, "{err}");
+    assert_eq!(out.trim(), "Good evening");
+}

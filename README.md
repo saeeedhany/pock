@@ -223,6 +223,8 @@ scale = 2
 
 `languages` lists Tesseract languages to try; only the installed ones are used, and each line keeps the language that read it most confidently. `scale` (1 to 4) enlarges the image before reading, which helps with small interface fonts.
 
+`pock window` reads all the text in the focused window at once, with no clicking, and shows its translation in the popup. Paragraphs stay apart, and long text scrolls with `j` and `k`. Bind it next to the others, for example `super+shift+w`. When the window manager does not say which window is focused, the window under the mouse is read. `pock window --print` prints the text instead, like `pock ocr --print`.
+
 ## Pronunciation
 
 ```sh

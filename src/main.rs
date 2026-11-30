@@ -25,7 +25,8 @@ fn main() -> ExitCode {
         Command::Review => run_archive(true),
         Command::Daemon => run_daemon(),
         Command::Popup { text, to } => run_popup(text, to),
-        Command::Ocr { print } => run_ocr(print, &mut out),
+        Command::Ocr { print } => run_ocr(Request::Ocr { print }, print, &mut out),
+        Command::Window { print } => run_ocr(Request::Window { print }, print, &mut out),
         Command::Select { state } => run_select(state, &mut out),
         Command::Speak(args) => run_speak(args),
         Command::Reload => run_client(&Request::Reload),
@@ -65,9 +66,9 @@ fn run_popup(text: Option<String>, to: Option<String>) -> Result<(), AppError> {
     reply(send_starting_daemon(&Request::Popup { text, target }, Some(Duration::from_secs(5)))?)
 }
 
-fn run_ocr(print: bool, out: &mut impl Write) -> Result<(), AppError> {
+fn run_ocr(req: Request, print: bool, out: &mut impl Write) -> Result<(), AppError> {
     let timeout = if print { None } else { Some(Duration::from_secs(5)) };
-    let mut r = send_starting_daemon(&Request::Ocr { print }, timeout)?;
+    let mut r = send_starting_daemon(&req, timeout)?;
     let text = r.text.take();
     reply(r)?;
     if let Some(text) = text {

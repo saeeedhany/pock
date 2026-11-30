@@ -30,6 +30,11 @@ pub enum Command {
         #[arg(value_enum, default_value = "toggle")]
         state: SelectState,
     },
+    #[command(about = "Read all the text in the focused window and translate it")]
+    Window {
+        #[arg(long, help = "Print the text instead of translating it")]
+        print: bool,
+    },
     #[command(about = "Pronounce text")]
     Speak(SpeakArgs),
     #[command(about = "Reload the daemon's configuration")]

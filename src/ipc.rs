@@ -28,6 +28,10 @@ pub enum Request {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         on: Option<bool>,
     },
+    Window {
+        #[serde(default)]
+        print: bool,
+    },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -227,6 +231,12 @@ mod tests {
         });
         assert_eq!(send(&p, &Request::Ocr { print: true }, None).unwrap().text.as_deref(), Some("late"));
         assert!(send(&p, &Request::Ocr { print: true }, Some(Duration::from_millis(50))).is_err());
+    }
+
+    #[test]
+    fn window_wire_format() {
+        assert_eq!(serde_json::to_string(&Request::Window { print: true }).unwrap(), r#"{"cmd":"window","print":true}"#);
+        assert_eq!(serde_json::from_str::<Request>(r#"{"cmd":"window"}"#).unwrap(), Request::Window { print: false });
     }
 
     #[test]

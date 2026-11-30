@@ -132,16 +132,17 @@ pub fn pick_line(words: &[Word], x: i32, y: i32) -> String {
 
 pub fn block_text(words: &[Word]) -> String {
     let mut out = String::new();
-    let mut last: Option<(u32, u32)> = None;
+    let mut last: Option<((u32, u32), (i32, i32))> = None;
     for l in lines(words) {
         let par = (l.key.0, l.key.1);
+        let rows = l.span(|w| w.top, |w| w.height);
         match last {
-            Some(p) if p == par => out.push(' '),
+            Some((p, above)) if p == par && rows.0 - above.1 <= (above.1 - above.0) * 6 / 5 => out.push(' '),
             Some(_) => out.push('\n'),
             None => {}
         }
         out.push_str(&l.text());
-        last = Some(par);
+        last = Some((par, rows));
     }
     out
 }
@@ -672,6 +673,13 @@ mod tests {
     #[test]
     fn pick_line_empty() {
         assert_eq!(pick_line(&[], 0, 0), "");
+    }
+
+    #[test]
+    fn a_blank_line_inside_one_block_starts_a_paragraph() {
+        let words =
+            vec![word("meeting", 0, 1, 90.0), word("moved.", 0, 1, 90.0), word("Please", 40, 2, 90.0), word("bring", 40, 2, 90.0), word("notes.", 58, 3, 90.0)];
+        assert_eq!(block_text(&words), "meeting moved.\nPlease bring notes.");
     }
 
     #[test]
