@@ -17,6 +17,8 @@ pub enum Command {
     Popup {
         #[arg(long, help = "Translate this text instead of the selection")]
         text: Option<String>,
+        #[arg(short = 't', long = "to", value_name = "LANG", help = "Target language (default: from config)")]
+        to: Option<String>,
     },
     #[command(about = "Freeze the screen, then click a line or drag a box to read and translate it")]
     Ocr {

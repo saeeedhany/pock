@@ -15,6 +15,8 @@ pub enum Request {
     Popup {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         text: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        target: Option<String>,
     },
     Reload,
     Quit,
@@ -235,9 +237,13 @@ mod tests {
 
     #[test]
     fn request_wire_format() {
-        assert_eq!(serde_json::to_string(&Request::Popup { text: Some("hi".into()) }).unwrap(), r#"{"cmd":"popup","text":"hi"}"#);
+        assert_eq!(serde_json::to_string(&Request::Popup { text: Some("hi".into()), target: None }).unwrap(), r#"{"cmd":"popup","text":"hi"}"#);
+        assert_eq!(
+            serde_json::to_string(&Request::Popup { text: Some("hi".into()), target: Some("fr".into()) }).unwrap(),
+            r#"{"cmd":"popup","text":"hi","target":"fr"}"#
+        );
         assert_eq!(serde_json::from_str::<Request>(r#"{"cmd":"ping"}"#).unwrap(), Request::Ping);
-        assert_eq!(serde_json::from_str::<Request>(r#"{"cmd":"popup"}"#).unwrap(), Request::Popup { text: None });
+        assert_eq!(serde_json::from_str::<Request>(r#"{"cmd":"popup"}"#).unwrap(), Request::Popup { text: None, target: None });
     }
 
     #[test]

@@ -11,6 +11,7 @@ use iced::{Background, Border, Color, Element, Event, Font, Length, Padding, Poi
 use crate::config::{self, Config};
 use crate::history::{Entry, Query, Store};
 use crate::lang;
+use crate::model::Translation;
 use crate::theme::{self, Color as PockColor};
 use crate::x11::Monitor;
 use model::{Archive, Effect, Key, LIMIT};
@@ -33,6 +34,8 @@ enum Msg {
     Resized(Size),
     Starred(i64, bool, String),
     Due(i64),
+    Refreshed(i64, Box<Result<Translation, String>>),
+    Opened(Result<(), String>),
     CloseRequested,
 }
 
@@ -133,6 +136,21 @@ pub fn run(config: Config) -> Result<(), String> {
         .map_err(|e| e.to_string())
 }
 
+fn open_in_popup(text: String, target: String) -> Task<Msg> {
+    let (tx, rx) = oneshot::channel();
+    std::thread::spawn(move || {
+        let socket = crate::ipc::socket_path();
+        let request = crate::ipc::Request::Popup { text: Some(text), target: Some(target) };
+        let result = std::env::current_exe()
+            .map_err(|e| e.to_string())
+            .and_then(|exe| crate::ipc::ensure_daemon(&socket, &exe, Duration::from_secs(3)).map_err(|e| e.to_string()))
+            .and_then(|()| crate::ipc::send(&socket, &request, Some(Duration::from_secs(5))).map_err(|e| e.to_string()))
+            .and_then(|r| if r.ok { Ok(()) } else { Err(r.error.unwrap_or_else(|| "the popup did not open".to_string())) });
+        let _ = tx.send(result);
+    });
+    Task::perform(async move { rx.await.unwrap_or(Ok(())) }, Msg::Opened)
+}
+
 fn key_of(event: Event, status: event::Status, _id: window::Id) -> Option<Msg> {
     match event {
         Event::Keyboard(keyboard::Event::KeyPressed { key, modifiers, text, .. }) => {
@@ -170,7 +188,10 @@ impl State {
     }
 
     fn search(&mut self, text: String) {
-        let q = Query { text: (!text.trim().is_empty()).then_some(text), limit: Some(LIMIT + 1), ..Default::default() };
+        self.archive.set_pairs(self.store.language_pairs().unwrap_or_default());
+        let filter = self.archive.filter();
+        let (from, to) = filter.pair.clone().unzip();
+        let q = Query { text: (!text.trim().is_empty()).then_some(text), from, to, starred_only: filter.starred, limit: Some(LIMIT + 1), ..Default::default() };
         match self.store.search(&q) {
             Ok(entries) => self.archive.results(entries),
             Err(e) => {
@@ -206,6 +227,16 @@ impl State {
                 Vec::new()
             }
             Msg::Due(id) => self.archive.due(id),
+            Msg::Refreshed(id, result) => {
+                self.refreshed(id, *result);
+                Vec::new()
+            }
+            Msg::Opened(result) => {
+                if let Err(e) = result {
+                    self.archive.notify(e);
+                }
+                Vec::new()
+            }
             Msg::CloseRequested => self.archive.close(),
         };
         self.apply(effects)
@@ -250,10 +281,54 @@ impl State {
                 }
                 Effect::FocusSearch => tasks.push(operation::focus(SEARCH)),
                 Effect::LeaveSearch => tasks.push(operation::focus(LIST)),
+                Effect::Refresh(id) => tasks.push(self.refresh(id)),
+                Effect::Open { text, target } => tasks.push(open_in_popup(text, target)),
                 Effect::Close => tasks.push(iced::exit()),
             }
         }
         Task::batch(tasks)
+    }
+
+    fn refresh(&mut self, id: i64) -> Task<Msg> {
+        let entry = match self.store.get(id) {
+            Ok(Some(e)) => e,
+            Ok(None) => return Task::none(),
+            Err(e) => {
+                self.archive.notify(e.to_string());
+                return Task::none();
+            }
+        };
+        let config = self.config.clone();
+        let (tx, rx) = oneshot::channel();
+        std::thread::spawn(move || {
+            let t = &entry.translation;
+            let result = crate::engine::build_chain(&config.engines, None).map_err(|e| e.to_string()).and_then(|chain| {
+                crate::route::translate_routed(&chain, &t.source_text, Some(&t.source_lang), Some(&t.target_lang), &config.languages).map_err(|e| e.summary())
+            });
+            let _ = tx.send(result);
+        });
+        Task::perform(async move { rx.await.unwrap_or_else(|_| Err("the engines did not answer".to_string())) }, move |r| Msg::Refreshed(id, Box::new(r)))
+    }
+
+    fn refreshed(&mut self, id: i64, result: Result<Translation, String>) {
+        let mut t = match result {
+            Ok(t) => t,
+            Err(e) => return self.archive.notify(e),
+        };
+        let saved = match self.store.get(id) {
+            Ok(Some(e)) => e,
+            Ok(None) => return,
+            Err(e) => return self.archive.notify(e.to_string()),
+        };
+        t.source_text = saved.translation.source_text.clone();
+        t.source_lang = saved.translation.source_lang.clone();
+        t.target_lang = saved.translation.target_lang.clone();
+        let engine = t.engine.clone();
+        match self.store.record(&t, saved.origin, crate::history::now()).and_then(|_| self.store.get(id)) {
+            Ok(Some(e)) => self.archive.refreshed(e, format!("Updated from {engine}")),
+            Ok(None) => {}
+            Err(e) => self.archive.notify(e.to_string()),
+        }
     }
 
     fn star(&mut self, id: i64, on: bool) -> Task<Msg> {
@@ -307,7 +382,8 @@ impl State {
                     selection: Color { a: 0.35, ..c.accent },
                 },
             );
-        let top = container(row![search, self.label(self.archive.count_label(), c.dim).size(self.size * 0.9)].spacing(16).align_y(iced::Center))
+        let filter = self.label(self.archive.filter_label().unwrap_or_default(), c.accent).size(self.size * 0.9);
+        let top = container(row![search, filter, self.label(self.archive.count_label(), c.dim).size(self.size * 0.9)].spacing(16).align_y(iced::Center))
             .padding(Padding::from([0, PAD]))
             .height(TOP)
             .align_y(iced::Center);
@@ -327,7 +403,18 @@ impl State {
         let content: Element<'_, Msg> = match self.archive.notice() {
             Some(n) => self.label(n.to_string(), c.accent).size(small).into(),
             None => {
-                let keys = [("j k", "move"), ("/", "search"), ("s", "star"), ("y", "copy"), ("d", "delete"), ("u", "undo"), ("esc", "close")];
+                let keys = [
+                    ("k j", "move"),
+                    ("/", "search"),
+                    ("enter", "popup"),
+                    ("s", "star"),
+                    ("S", "starred"),
+                    ("l", "languages"),
+                    ("r", "refresh"),
+                    ("y", "copy"),
+                    ("d", "delete"),
+                    ("esc", "close"),
+                ];
                 row(keys
                     .into_iter()
                     .map(|(k, what)| row![self.label(k, c.accent).size(small).font(self.bold()), self.label(what, c.dim).size(small)].spacing(6).into()))
@@ -346,7 +433,7 @@ impl State {
     fn list(&self) -> Element<'_, Msg> {
         let c = self.colors;
         if self.archive.entries().is_empty() {
-            let empty = if self.archive.query_text().is_empty() { "nothing translated yet" } else { "nothing matches" };
+            let empty = if self.archive.query_text().is_empty() && !self.archive.filtered() { "nothing translated yet" } else { "nothing matches" };
             return container(self.label(empty, c.dim)).padding(PAD).into();
         }
         let chars = self.row_chars();

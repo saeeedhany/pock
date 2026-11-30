@@ -23,7 +23,7 @@ fn main() -> ExitCode {
         Command::Anki { command } => run_anki(command, &mut out),
         Command::Archive => run_archive(),
         Command::Daemon => run_daemon(),
-        Command::Popup { text } => run_popup(text),
+        Command::Popup { text, to } => run_popup(text, to),
         Command::Ocr { print } => run_ocr(print, &mut out),
         Command::Select { state } => run_select(state, &mut out),
         Command::Speak(args) => run_speak(args),
@@ -59,8 +59,9 @@ fn send_starting_daemon(req: &Request, timeout: Option<Duration>) -> Result<Resp
     ipc::send(&socket, req, timeout).map_err(ipc_error)
 }
 
-fn run_popup(text: Option<String>) -> Result<(), AppError> {
-    reply(send_starting_daemon(&Request::Popup { text }, Some(Duration::from_secs(5)))?)
+fn run_popup(text: Option<String>, to: Option<String>) -> Result<(), AppError> {
+    let target = to.as_deref().map(app::language_flag).transpose()?;
+    reply(send_starting_daemon(&Request::Popup { text, target }, Some(Duration::from_secs(5)))?)
 }
 
 fn run_ocr(print: bool, out: &mut impl Write) -> Result<(), AppError> {

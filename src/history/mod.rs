@@ -305,6 +305,14 @@ impl Store {
         rows.map(|r| Store::finish(r?)).collect()
     }
 
+    pub fn language_pairs(&self) -> Result<Vec<(String, String)>, HistoryError> {
+        let mut stmt = self
+            .conn
+            .prepare("SELECT source_lang, target_lang FROM entries GROUP BY source_lang, target_lang ORDER BY COUNT(*) DESC, source_lang, target_lang")?;
+        let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?;
+        Ok(rows.collect::<Result<Vec<_>, _>>()?)
+    }
+
     pub fn set_starred(&self, id: i64, starred: bool) -> Result<bool, HistoryError> {
         Ok(self.conn.execute("UPDATE entries SET starred = ?1 WHERE id = ?2", params![starred, id])? > 0)
     }
@@ -357,6 +365,17 @@ mod tests {
 
     fn store() -> Store {
         Store::open_in_memory().unwrap()
+    }
+
+    #[test]
+    fn language_pairs_are_listed_most_used_first() {
+        let s = store();
+        assert!(s.language_pairs().unwrap().is_empty());
+        s.record(&tr("run", "يجري", "en", "ar"), Origin::Cli, 1).unwrap();
+        s.record(&tr("walk", "يمشي", "en", "ar"), Origin::Cli, 2).unwrap();
+        s.record(&tr("مرحبا", "hello", "ar", "en"), Origin::Cli, 3).unwrap();
+        let pair = |a: &str, b: &str| (a.to_string(), b.to_string());
+        assert_eq!(s.language_pairs().unwrap(), vec![pair("en", "ar"), pair("ar", "en")]);
     }
 
     #[test]

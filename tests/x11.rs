@@ -1523,3 +1523,14 @@ fn a_full_popup_is_not_replaced_by_a_selection() {
     xdotool(&["key", "Escape"]);
     assert!(wait_until(500, || viewable_pock_windows() == 0));
 }
+
+#[test]
+#[ignore]
+fn popup_to_translates_into_that_language() {
+    let d = Daemon::start();
+    xdotool(&["mousemove", "300", "300"]);
+    assert!(d.run(&["popup", "--text", "good morning", "--to", "fr"]).status.success());
+    assert!(wait_until(8000, || String::from_utf8_lossy(&d.run(&["history", "--to", "fr"]).stdout).contains("good morning")), "history: {}", d.history());
+    xdotool(&["key", "Escape"]);
+    assert!(!d.run(&["popup", "--text", "hi", "--to", "xx"]).status.success());
+}

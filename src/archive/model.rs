@@ -1,4 +1,5 @@
 use crate::history::Entry;
+use crate::lang;
 
 pub const LIMIT: usize = 500;
 
@@ -18,6 +19,8 @@ pub enum Effect {
     Copy(String),
     Commit(i64),
     Hold(i64),
+    Refresh(i64),
+    Open { text: String, target: String },
     FocusSearch,
     LeaveSearch,
     Close,
@@ -29,6 +32,12 @@ struct Held {
     index: usize,
 }
 
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Filter {
+    pub starred: bool,
+    pub pair: Option<(String, String)>,
+}
+
 #[derive(Debug, Default)]
 pub struct Archive {
     entries: Vec<Entry>,
@@ -38,6 +47,8 @@ pub struct Archive {
     notice: Option<String>,
     held: Option<Held>,
     capped: bool,
+    filter: Filter,
+    pairs: Vec<(String, String)>,
 }
 
 impl Archive {
@@ -67,6 +78,29 @@ impl Archive {
 
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
+    }
+
+    pub fn filter(&self) -> &Filter {
+        &self.filter
+    }
+
+    pub fn filtered(&self) -> bool {
+        self.filter != Filter::default()
+    }
+
+    pub fn filter_label(&self) -> Option<String> {
+        let mut parts = Vec::new();
+        if self.filter.starred {
+            parts.push("starred".to_string());
+        }
+        if let Some((from, to)) = &self.filter.pair {
+            parts.push(format!("{} \u{2192} {}", lang::name(from), lang::name(to)).to_lowercase());
+        }
+        (!parts.is_empty()).then(|| parts.join(" \u{00B7} "))
+    }
+
+    pub fn set_pairs(&mut self, pairs: Vec<(String, String)>) {
+        self.pairs = pairs;
     }
 
     pub fn count_label(&self) -> String {
@@ -119,6 +153,23 @@ impl Archive {
                 Vec::new()
             }
             Key::Char('q') => self.close(),
+            Key::Char('S') => {
+                self.filter.starred = !self.filter.starred;
+                vec![Effect::Search(self.query.clone())]
+            }
+            Key::Char('l') => self.next_pair(),
+            Key::Char('r') => match self.selected_entry() {
+                Some(e) => {
+                    let id = e.id;
+                    self.notice = Some("Asking the engines again\u{2026}".to_string());
+                    vec![Effect::Refresh(id)]
+                }
+                None => Vec::new(),
+            },
+            Key::Enter => match self.selected_entry() {
+                Some(e) => vec![Effect::Open { text: e.translation.source_text.clone(), target: e.translation.target_lang.clone() }],
+                None => Vec::new(),
+            },
             Key::Escape if !self.query.is_empty() => {
                 self.query.clear();
                 vec![Effect::Search(String::new())]
@@ -149,6 +200,13 @@ impl Archive {
             e.starred = on;
         }
         self.notice = Some(notice);
+    }
+
+    pub fn refreshed(&mut self, entry: Entry, notice: String) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.id == entry.id) {
+            *e = entry;
+            self.notice = Some(notice);
+        }
     }
 
     pub fn notify(&mut self, notice: String) {
@@ -182,6 +240,18 @@ impl Archive {
         let mut effects: Vec<Effect> = self.held.take().map(|h| Effect::Commit(h.entry.id)).into_iter().collect();
         effects.push(Effect::Close);
         effects
+    }
+
+    fn next_pair(&mut self) -> Vec<Effect> {
+        if self.pairs.is_empty() {
+            return Vec::new();
+        }
+        let at = self.filter.pair.as_ref().and_then(|p| self.pairs.iter().position(|x| x == p));
+        self.filter.pair = match at {
+            Some(i) => self.pairs.get(i + 1).cloned(),
+            None => self.pairs.first().cloned(),
+        };
+        vec![Effect::Search(self.query.clone())]
     }
 
     fn move_to(&mut self, index: usize) -> Vec<Effect> {
@@ -418,6 +488,71 @@ mod tests {
         assert_eq!(a.selected(), 0);
         assert_eq!(a.entries().len(), LIMIT);
         assert_eq!(a.count_label(), "500+ entries");
+    }
+
+    fn pairs() -> Vec<(String, String)> {
+        vec![("en".into(), "ar".into()), ("ar".into(), "en".into())]
+    }
+
+    #[test]
+    fn capital_s_shows_only_starred_and_searches_again() {
+        let mut a = three();
+        a.query("mor".into());
+        a.key(Key::Enter);
+        assert_eq!(a.key(Key::Char('S')), vec![Effect::Search("mor".into())]);
+        assert!(a.filter().starred);
+        assert_eq!(a.filter_label().as_deref(), Some("starred"));
+        a.key(Key::Char('S'));
+        assert!(!a.filter().starred);
+        assert_eq!(a.filter_label(), None);
+    }
+
+    #[test]
+    fn l_cycles_through_the_language_pairs_then_back_to_all() {
+        let mut a = three();
+        assert!(a.key(Key::Char('l')).is_empty());
+        a.set_pairs(pairs());
+        assert_eq!(a.key(Key::Char('l')), vec![Effect::Search(String::new())]);
+        assert_eq!(a.filter().pair, Some(("en".into(), "ar".into())));
+        assert_eq!(a.filter_label().as_deref(), Some("english \u{2192} arabic"));
+        a.key(Key::Char('l'));
+        assert_eq!(a.filter().pair, Some(("ar".into(), "en".into())));
+        a.key(Key::Char('S'));
+        assert_eq!(a.filter_label().as_deref(), Some("starred \u{00B7} arabic \u{2192} english"));
+        a.key(Key::Char('l'));
+        assert_eq!(a.filter().pair, None);
+    }
+
+    #[test]
+    fn a_pair_that_is_gone_starts_the_cycle_over() {
+        let mut a = three();
+        a.set_pairs(pairs());
+        a.key(Key::Char('l'));
+        a.set_pairs(vec![("fr".into(), "en".into())]);
+        a.key(Key::Char('l'));
+        assert_eq!(a.filter().pair, Some(("fr".into(), "en".into())));
+    }
+
+    #[test]
+    fn r_asks_again_and_the_answer_replaces_the_row() {
+        let mut a = three();
+        a.key(Key::Char('j'));
+        assert_eq!(a.key(Key::Char('r')), vec![Effect::Refresh(2)]);
+        assert_eq!(a.notice(), Some("Asking the engines again\u{2026}"));
+        a.refreshed(entry(2, "good morning", "صباح النور"), "Updated from google".into());
+        assert_eq!(a.selected(), 1);
+        assert_eq!(a.selected_entry().unwrap().translation.text, "صباح النور");
+        assert_eq!(a.notice(), Some("Updated from google"));
+        a.refreshed(entry(9, "gone", "x"), "Updated".into());
+        assert_eq!(ids(&a), vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn enter_opens_the_entry_in_the_popup() {
+        let mut a = three();
+        a.key(Key::Char('j'));
+        assert_eq!(a.key(Key::Enter), vec![Effect::Open { text: "good morning".into(), target: "ar".into() }]);
+        assert!(Archive::new().key(Key::Enter).is_empty());
     }
 
     #[test]

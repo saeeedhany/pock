@@ -230,6 +230,10 @@ impl Controller {
     }
 
     pub fn open(&mut self, text: Option<String>) -> Vec<Effect> {
+        self.open_to(text, None)
+    }
+
+    pub fn open_to(&mut self, text: Option<String>, target: Option<String>) -> Vec<Effect> {
         let text = text.map(|t| t.trim().to_string()).unwrap_or_default();
         if text.is_empty() {
             self.new_popup(String::new(), None, None, Phase::Empty, Origin::Popup);
@@ -243,11 +247,12 @@ impl Controller {
         }
         if let Some(last) = self.last.clone()
             && last.source_text.trim() == text
+            && target.as_ref().is_none_or(|t| *t == last.target_lang)
         {
-            self.new_popup(text, None, None, Phase::Ready(Box::new(last.clone())), Origin::Popup);
+            self.new_popup(text, None, target, Phase::Ready(Box::new(last.clone())), Origin::Popup);
             return vec![Effect::Record(last, Origin::Popup), Effect::Redraw];
         }
-        self.start_as(text, None, None, Origin::Popup)
+        self.start_as(text, None, target, Origin::Popup)
     }
 
     pub fn translated(&mut self, id: u64, result: Result<Translation, String>) -> Vec<Effect> {
@@ -807,6 +812,17 @@ mod tests {
         c.action(Action::TogglePin);
         c.open(Some("other".into()));
         assert!(!c.popup().unwrap().pinned);
+    }
+
+    #[test]
+    fn open_to_asks_for_that_target() {
+        let mut c = ready_controller();
+        let e = c.open_to(Some("hello".into()), Some("fr".into()));
+        assert_eq!(e[0], Effect::Translate { id: 2, text: "hello".into(), source: None, target: Some("fr".into()) });
+        assert_eq!(c.popup().unwrap().target.as_deref(), Some("fr"));
+        let mut c = ready_controller();
+        let e = c.open_to(Some("hello".into()), Some("ar".into()));
+        assert!(matches!(&e[0], Effect::Record(t, _) if t.target_lang == "ar"));
     }
 
     #[test]

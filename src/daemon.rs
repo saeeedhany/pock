@@ -333,14 +333,14 @@ impl Daemon {
                 self.select_on = on.unwrap_or(!self.select_on);
                 Response::text(if self.select_on { "on" } else { "off" })
             }
-            Request::Popup { text } => match self.open(text) {
+            Request::Popup { text, target } => match self.open(text, target) {
                 Ok(()) => Response::ok(),
                 Err(e) => Response::error(e.to_string()),
             },
         }
     }
 
-    fn open(&mut self, text: Option<String>) -> Result<(), DaemonError> {
+    fn open(&mut self, text: Option<String>, target: Option<String>) -> Result<(), DaemonError> {
         if self.ocr.is_some() {
             self.cancel_ocr(CANCELLED);
         }
@@ -350,7 +350,7 @@ impl Daemon {
             Some(t) => Some(t),
             None => self.read_selection_text()?,
         };
-        let effects = self.controller.open(text);
+        let effects = self.controller.open_to(text, target);
         self.show_popup(effects)
     }
 
@@ -772,7 +772,7 @@ impl Daemon {
         }
         match x11::classify(sym, mods, self.settings.bindings.popup_chord(), self.settings.bindings.ocr_chord()) {
             KeyIntent::Popup => {
-                if let Err(e) = self.open(None) {
+                if let Err(e) = self.open(None, None) {
                     eprintln!("pock: {e}");
                 }
             }
