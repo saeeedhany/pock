@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pock: translate anything on your screen</title>
-<meta name="description" content="pock is a fast translator for x11 desktops like dwm. select text, press a key, and the translation appears next to your mouse. english and arabic both ways, text on screen with tesseract, a history you can search and review, anki cards and a command line.">
+<meta name="description" content="pock is a fast translator for linux desktops, on x11 and wayland. select text, press a key, and the translation appears next to your mouse. english and arabic both ways, text on screen with tesseract, a history you can search and review, anki cards and a command line.">
 <meta property="og:title" content="pock">
 <meta property="og:description" content="select text, press a key, and the translation appears next to your mouse.">
 <meta property="og:image" content="https://pock.saeed.cool/media/hero.webp">
@@ -27,7 +27,7 @@
 <section id="top" class="hero row">
   <div class="side">
     <h1><span class="sel">translate anything on your screen</span></h1>
-    <p class="lead">pock is a translator for x11 desktops like dwm, i3 and bspwm. select text in any program, press a key, and the translation appears next to your mouse. english and arabic both ways, and any other language when you ask.</p>
+    <p class="lead">pock is a translator for linux desktops: x11 window managers like dwm, i3 and bspwm, and wayland compositors like sway and hyprland. select text in any program, press a key, and the translation appears next to your mouse. english and arabic both ways, and any other language when you ask.</p>
     <div class="install">
       <div class="ways" role="tablist" aria-label="how to install">
         <button type="button" role="tab" aria-selected="true" data-cmd="yay -S pock-bin">arch</button>
@@ -99,7 +99,7 @@
 <section id="follow" class="row flip">
   <div class="side">
     <h2>it follows your mouse</h2>
-    <p>the popup sits just below the pointer and moves with it, so it never covers the line you are reading. pin it when you want it to stay, drag it out of the way, and let it follow again.</p>
+    <p>the popup sits just below the pointer and moves with it, so it never covers the line you are reading. pin it when you want it to stay, drag it out of the way, and let it follow again. on wayland, where programs cannot watch the mouse, it opens next to the pointer and stays there.</p>
     <ul class="keys">
       <li><kbd>space</kbd> pin or follow again</li>
       <li><kbd>drag</kbd> move a pinned popup</li>
@@ -259,7 +259,7 @@
 <section id="themes" class="wide">
   <div class="head">
     <h2>fits your desktop</h2>
-    <p>pock takes its colours from xresources, the same place dwm and st read theirs, and from pywal if you use it. change your theme and run <code>pock reload</code>; the popup follows.</p>
+    <p>pock takes its colours from xresources, the same place dwm and st read theirs, and from pywal if you use it, on x11 and wayland alike. change your theme and run <code>pock reload</code>; the popup follows.</p>
   </div>
   <figure>
     <video controls muted loop playsinline preload="none" width="1600" height="600" poster="media/themes.webp" aria-label="a dwm desktop with two terminals and an open pock popup switches between black, blue, gruvbox and white themes, and the bar, both terminals and the popup change colour together">
@@ -277,7 +277,7 @@
 <section id="install" class="columns">
   <div class="side">
     <h2>install</h2>
-    <p>the popup needs an x11 session. the command line works anywhere.</p>
+    <p>the popup runs on x11, and on wayland compositors like sway and hyprland. the command line works anywhere.</p>
     <ol class="steps">
       <li>
         <p>install it, whichever way suits you</p>
@@ -292,7 +292,7 @@ yay -S pock</code></pre>
         <p>for text on screen, add tesseract with english and arabic</p>
         <pre><code>sudo pacman -S tesseract tesseract-data-eng tesseract-data-ara</code></pre>
       </li>
-      <li><p>bind two keys, with sxhkd or in dwm</p></li>
+      <li><p>bind two keys, with sxhkd, in dwm, sway or hyprland</p></li>
       <li><p>tell pock your languages, and turn on anki if you use it</p></li>
     </ol>
     <p class="note">the first <code>pock popup</code> starts the daemon. every setting is in the <a href="https://github.com/saeeedhany/pock#readme">readme</a>.</p>
@@ -307,6 +307,12 @@ super + shift + a
     <p class="label">or dwm's config.h</p>
     <pre><code>{ MODKEY,           XK_a, spawn, SHCMD("pock popup") },
 { MODKEY|ShiftMask, XK_a, spawn, SHCMD("pock ocr") },</code></pre>
+    <p class="label">or the sway config</p>
+    <pre><code>bindsym $mod+a exec pock popup
+bindsym $mod+Shift+a exec pock ocr</code></pre>
+    <p class="label">or hyprland.conf</p>
+    <pre><code>bind = SUPER, A, exec, pock popup
+bind = SUPER SHIFT, A, exec, pock ocr</code></pre>
     <p class="label">~/.config/pock/config.toml</p>
     <pre><code>[languages]
 primary = "ar"
