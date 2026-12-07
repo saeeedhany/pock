@@ -21,6 +21,24 @@ The old loop handled each X event as it arrived, and later events were filtered 
 
 The `pock::x11` module keeps its public paths through re-exports, so the X11 test suite runs unchanged against the real daemon. The archive and review window still read monitors and resources from X directly; that belongs to the Wayland step.
 
+## Wayland
+
+`src/wayland/` is the second backend, aimed at sway and Hyprland, and any compositor with the same wlroots protocols. The daemon picks it when `WAYLAND_DISPLAY` is set and the compositor has layer shell, and falls back to X11 (XWayland) otherwise. `POCK_BACKEND=x11` or `POCK_BACKEND=wayland` forces one.
+
+1. The popup is a layer shell surface on the overlay layer, anchored top left and placed with margins on the output under it. It is drawn by the same renderer into a shared memory buffer, so it looks the same.
+2. Keys come through xkbcommon. `sym` is looked up in the first layout and `text_sym` in the active one, as on X11, so bindings keep working in a second layout and typing gives that layout's letters. Wayland leaves key repeat to the client, so pock repeats held keys itself at the rate the compositor gives.
+3. Taking the keyboard means exclusive keyboard interactivity. A click elsewhere cannot be seen on Wayland, so while the popup holds the keyboard pock also puts a clear surface on the top layer under it; a click there closes the popup and is not passed on, as with popup menus.
+4. Where to open: Wayland never tells a client where the pointer is. On Hyprland pock asks `cursorpos` over its socket. Elsewhere it maps a clear full screen surface for a moment and reads where the pointer enters it. Sway only reports that after the cursor moves, so pock asks sway to move it by zero first.
+5. Dragging: sway measures pointer positions during a drag from where the surface was when the button went down, Hyprland from where it is now. pock follows each.
+6. The selection and clipboard go through wlr data control: the primary selection first, then the clipboard, with the same time and size limits. A new primary selection is reported as `SelectionChanged`.
+7. The focused app and its window come from sway or Hyprland IPC.
+
+Not there yet: following the pointer (Wayland has no global motion), dismissing a select popup with any key, and screen reading (`pock ocr`, `pock window`), which needs screencopy and an overlay. The archive window still runs through XWayland.
+
+## Tests
+
+`tests/wayland.rs` drives a headless sway started by `tests/sway-run.sh`. It types through the virtual keyboard protocol, moves and clicks through the virtual pointer protocol, sets and reads selections through data control, and finds the popup on screen through screencopy, so it checks what a user would see.
+
 ## Next
 
-A Wayland `Desktop`: layer shell for the popup and overlay, data control for the selection and clipboard, foreign toplevel for the focused app, screencopy or the portal for capture, xkbcommon for keys. Opening at the pointer and following it is the open question, since Wayland gives no global pointer position.
+Screen reading on Wayland through screencopy and an overlay layer, select mode polish, the archive window under Wayland, then a release.

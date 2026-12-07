@@ -18,6 +18,7 @@ use crate::route;
 use crate::select::{self, Debounce};
 use crate::speech::Speaker;
 use crate::theme::{self, Theme};
+use crate::wayland::WaylandDesktop;
 use crate::x11::{X11Desktop, X11Error};
 
 const GAP: i16 = 12;
@@ -117,8 +118,36 @@ fn load_settings(resources: &str, path: &Path, tx: &Sender<Msg>, waker: &Waker) 
     Ok(Settings { config, theme, bindings, chain, speaker })
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backend {
+    X11,
+    Wayland,
+}
+
+pub fn backend(choice: Option<&str>, wayland_display: Option<&str>) -> Result<Option<Backend>, DaemonError> {
+    match choice.map(str::trim).filter(|c| !c.is_empty()) {
+        Some("x11") => Ok(Some(Backend::X11)),
+        Some("wayland") => Ok(Some(Backend::Wayland)),
+        Some(other) => Err(DaemonError::Other(format!("POCK_BACKEND is {other:?}, use x11 or wayland"))),
+        None if wayland_display.is_some_and(|d| !d.is_empty()) => Ok(None),
+        None => Ok(Some(Backend::X11)),
+    }
+}
+
 pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
-    serve(X11Desktop::connect()?, config_path, socket)
+    let choice = std::env::var("POCK_BACKEND").ok();
+    let display = std::env::var("WAYLAND_DISPLAY").ok();
+    match backend(choice.as_deref(), display.as_deref())? {
+        Some(Backend::X11) => serve(X11Desktop::connect()?, config_path, socket),
+        Some(Backend::Wayland) => serve(WaylandDesktop::connect()?, config_path, socket),
+        None => match WaylandDesktop::connect() {
+            Ok(desktop) => serve(desktop, config_path, socket),
+            Err(e) => {
+                eprintln!("pock: warning: {e}, using X11 instead");
+                serve(X11Desktop::connect()?, config_path, socket)
+            }
+        },
+    }
 }
 
 fn serve<D: Desktop>(desktop: D, config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
@@ -799,4 +828,20 @@ fn read_region(capture: &Capture, region: Region, click: Option<(i32, i32)>, cfg
         let png = image.encode_png().map_err(|e| e.to_string())?;
         ocr::recognise(&png, &langs, psm).map_err(|e| e.to_string())
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backend_follows_the_session() {
+        assert_eq!(backend(None, None).unwrap(), Some(Backend::X11));
+        assert_eq!(backend(None, Some("")).unwrap(), Some(Backend::X11));
+        assert_eq!(backend(None, Some("wayland-1")).unwrap(), None);
+        assert_eq!(backend(Some("x11"), Some("wayland-1")).unwrap(), Some(Backend::X11));
+        assert_eq!(backend(Some("wayland"), None).unwrap(), Some(Backend::Wayland));
+        assert_eq!(backend(Some(" "), None).unwrap(), Some(Backend::X11));
+        assert!(backend(Some("gnome"), None).is_err());
+    }
 }

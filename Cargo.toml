@@ -33,12 +33,19 @@ base64 = "0.22"
 iced = { version = "0.14", default-features = false, features = ["tiny-skia", "x11", "crisp", "thread-pool"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 sha1_smol = "1.0.1"
+smithay-client-toolkit = { version = "0.21", default-features = false }
+wayland-client = "0.31"
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+xkbcommon = { version = "0.8", default-features = false, features = ["wayland"] }
+rustix = { version = "1", features = ["event"] }
 
 [dev-dependencies]
 x11rb = { version = "0.14", features = ["randr", "xfixes", "xinput", "xkb", "xtest"] }
 assert_cmd = "2"
 predicates = "3"
 tempfile = "3"
+wayland-protocols-misc = { version = "0.3", features = ["client"] }
 
 [profile.release]
 opt-level = 3

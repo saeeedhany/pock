@@ -204,7 +204,7 @@ impl Desktop for X11Desktop {
         x11::resource_text(self.conn.as_ref(), self.root, &self.atoms)
     }
 
-    fn pointer(&self) -> Result<(i16, i16), DesktopError> {
+    fn pointer(&mut self) -> Result<(i16, i16), DesktopError> {
         Ok(x11::pointer(self.conn.as_ref(), self.root)?)
     }
 

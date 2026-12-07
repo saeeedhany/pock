@@ -32,7 +32,7 @@ pub trait Desktop {
     fn poll(&mut self) -> Result<Option<Input>, DesktopError>;
     fn queued(&mut self) -> Result<Option<Input>, DesktopError>;
     fn resources(&self) -> String;
-    fn pointer(&self) -> Result<(i16, i16), DesktopError>;
+    fn pointer(&mut self) -> Result<(i16, i16), DesktopError>;
     fn buttons_held(&self) -> Result<bool, DesktopError>;
     fn monitors(&self) -> Result<Vec<Monitor>, DesktopError>;
     fn rounded(&self) -> bool;

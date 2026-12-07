@@ -20,4 +20,5 @@ pub mod route;
 pub mod select;
 pub mod speech;
 pub mod theme;
+pub mod wayland;
 pub mod x11;

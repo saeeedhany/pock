@@ -16,7 +16,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libasound2-dev pkg-config xvfb xdotool xclip x11-xkb-utils x11-xserver-utils \
-            tesseract-ocr tesseract-ocr-eng tesseract-ocr-ara fonts-noto-core
+            tesseract-ocr tesseract-ocr-eng tesseract-ocr-ara fonts-noto-core \
+            libxkbcommon-dev sway
       - name: Install rust
         run: rustup update stable && rustup default stable && rustup component add clippy rustfmt
       - uses: actions/cache@v4
@@ -35,3 +36,5 @@ jobs:
         run: cargo test --locked
       - name: X11 tests
         run: xvfb-run -a -s "-screen 0 1280x1024x24" cargo test --locked --test x11 -- --ignored --test-threads=1
+      - name: Wayland tests
+        run: tests/sway-run.sh cargo test --locked --test wayland -- --ignored --test-threads=1
