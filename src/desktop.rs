@@ -54,6 +54,12 @@ pub trait Desktop {
     fn open_overlay(&mut self, capture: &Capture, accent: Color) -> Result<(), DesktopError>;
     fn overlay_box(&mut self, region: Option<Region>) -> Result<(), DesktopError>;
     fn close_overlay(&mut self) -> Result<(), DesktopError>;
+    fn sees_keys(&self) -> bool {
+        true
+    }
+    fn hovered(&self) -> bool {
+        false
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

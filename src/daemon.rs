@@ -49,6 +49,7 @@ enum Msg {
     Recognized(u64, Result<String, String>),
     Anki(u64, i64, crate::anki::SyncReport),
     SelectTick,
+    PeekExpired(u64),
 }
 
 #[derive(Default)]
@@ -271,6 +272,7 @@ impl<D: Desktop> Daemon<D> {
                     }
                 }
                 Msg::SelectTick => self.select_tick(),
+                Msg::PeekExpired(id) => self.peek_expired(id),
             }
             while let Some(input) = self.desktop.queued()? {
                 self.handle(input)?;
@@ -373,7 +375,36 @@ impl<D: Desktop> Daemon<D> {
         self.run(effects);
         self.controller.pin();
         self.peek = true;
+        if let Some(id) = self.controller.current_id() {
+            self.close_peek_later(id);
+        }
         Ok(())
+    }
+
+    fn close_peek_later(&self, id: u64) {
+        let after = self.settings.config.select.close_after_ms;
+        if self.desktop.sees_keys() || after == 0 {
+            return;
+        }
+        let (tx, waker) = (self.tx.clone(), self.waker.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(after));
+            if tx.send(Msg::PeekExpired(id)).is_ok() {
+                waker();
+            }
+        });
+    }
+
+    fn peek_expired(&mut self, id: u64) {
+        if !self.peek || !self.desktop.visible() || self.controller.current_id() != Some(id) {
+            return;
+        }
+        if self.desktop.hovered() {
+            self.close_peek_later(id);
+            return;
+        }
+        let effects = self.controller.dismiss();
+        self.run(effects);
     }
 
     fn start_ocr(&mut self, reply: Option<Sender<Response>>, print: bool) {

@@ -838,3 +838,41 @@ fn archive_opens_as_a_wayland_window() {
     let out = child.wait_with_output().unwrap();
     assert!(shown, "no pock window in sway: {}", String::from_utf8_lossy(&out.stderr));
 }
+
+fn with_config(d: &Daemon, extra: &str) {
+    let path = d.dir.path().join("config/pock/config.toml");
+    let mut text = std::fs::read_to_string(&path).unwrap();
+    text.push_str(extra);
+    std::fs::write(&path, text).unwrap();
+    assert!(d.run(&["reload"]).status.success());
+}
+
+#[test]
+#[ignore]
+fn select_popup_closes_by_itself() {
+    let d = start();
+    with_config(&d, "[select]\nenabled = true\ndelay_ms = 0\nclose_after_ms = 1500\n");
+    let s = seat();
+    s.move_to(300, 300);
+    s.set_primary("good morning");
+    assert!(wait_until(3000, || shown().is_some()), "the select popup did not show");
+    let start = Instant::now();
+    assert!(gone(), "the select popup should close by itself");
+    assert!(start.elapsed() > Duration::from_millis(700), "closed too soon");
+}
+
+#[test]
+#[ignore]
+fn select_popup_stays_while_the_mouse_is_on_it() {
+    let d = start();
+    with_config(&d, "[select]\nenabled = true\ndelay_ms = 0\nclose_after_ms = 800\n");
+    let s = seat();
+    s.move_to(300, 300);
+    s.set_primary("good morning");
+    let (x, y, w, h) = settle().expect("the select popup did not show");
+    s.move_to(x + w / 2, y + h / 2);
+    std::thread::sleep(Duration::from_millis(2000));
+    assert!(shown().is_some(), "the popup should stay while the mouse is on it");
+    s.move_to(WIDTH - 1, HEIGHT - 1);
+    assert!(wait_until(3000, || shown().is_none()), "the popup should close once the mouse leaves");
+}

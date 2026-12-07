@@ -182,9 +182,10 @@ enabled = true
 delay_ms = 350      # wait after the mouse button comes up
 max_chars = 400     # longer selections are left alone
 ignore = ["Emacs"]  # window classes where nothing shows; replaces the built in terminal list
+close_after_ms = 8000  # Wayland only: close the peek after this long, 0 keeps it
 ```
 
-This popup is a peek: it stays where it opened and leaves the keyboard with your program, so you can keep typing. Any key press or a click outside closes it. Click it to make it a full popup with all the popup keys. Without `ignore`, nothing shows in common terminals (st, Alacritty, kitty, xterm, urxvt, foot, WezTerm, Ghostty and others), where selecting usually means copying; set `ignore = []` to allow them. `xprop WM_CLASS` tells you a window's class.
+This popup is a peek: it stays where it opened and leaves the keyboard with your program, so you can keep typing. Any key press or a click outside closes it. On Wayland pock cannot see those, so the peek closes by itself after `close_after_ms`, and stays as long as the mouse is on it. Click it to make it a full popup with all the popup keys. Without `ignore`, nothing shows in common terminals (st, Alacritty, kitty, xterm, urxvt, foot, WezTerm, Ghostty and others), where selecting usually means copying; set `ignore = []` to allow them. `xprop WM_CLASS` tells you a window's class; on sway, `swaymsg -t get_tree` shows each window's `app_id`, and on Hyprland `hyprctl clients` shows its `class`.
 
 ## Text on screen
 
@@ -247,7 +248,7 @@ A few things work differently, because Wayland keeps programs from watching each
 
 1. The popup opens next to the mouse and stays there. It cannot follow the mouse across other windows, but `space` still pins it so you can drag it.
 2. A click outside closes the popup, and that click does not reach the window under it.
-3. A translate on select peek cannot see your key presses, so it stays until you select something else, or until you click it and press Escape.
+3. A translate on select peek cannot see your key presses, so it closes by itself after a few seconds (`select.close_after_ms`) unless the mouse is on it.
 4. `pock window` reads the focused window, which pock learns from sway or Hyprland.
 
 ## Pronunciation

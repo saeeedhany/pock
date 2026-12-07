@@ -26,6 +26,7 @@ pub struct SelectConfig {
     pub delay_ms: u64,
     pub max_chars: usize,
     pub ignore: Vec<String>,
+    pub close_after_ms: u64,
 }
 
 pub const TERMINALS: &[&str] = &[
@@ -211,6 +212,7 @@ struct RawSelect {
     delay_ms: Option<u64>,
     max_chars: Option<usize>,
     ignore: Option<Vec<String>>,
+    close_after_ms: Option<u64>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -315,7 +317,7 @@ pub fn defaults(env_lang: Option<&str>) -> Config {
         keys: KeysConfig::default(),
         ocr: OcrConfig { languages: vec!["eng".into(), "ara".into()], scale: 2 },
         anki: AnkiConfig { enabled: false, url: "http://127.0.0.1:8765".into(), deck: "pock".into(), key: None, reverse: false },
-        select: SelectConfig { enabled: false, delay_ms: 350, max_chars: 400, ignore: TERMINALS.iter().map(|t| t.to_string()).collect() },
+        select: SelectConfig { enabled: false, delay_ms: 350, max_chars: 400, ignore: TERMINALS.iter().map(|t| t.to_string()).collect(), close_after_ms: 8000 },
     }
 }
 
@@ -420,6 +422,12 @@ pub fn parse(text: &str, env_lang: Option<&str>) -> Result<Config, ConfigError> 
                 return Err(ConfigError::Invalid(format!("select.max_chars must be between 1 and {}", crate::app::MAX_INPUT_BYTES)));
             }
             select.max_chars = max;
+        }
+        if let Some(close) = s.close_after_ms {
+            if close > 600_000 {
+                return Err(invalid("select.close_after_ms must be between 0 and 600000"));
+            }
+            select.close_after_ms = close;
         }
         if let Some(ignore) = s.ignore {
             select.ignore = ignore.into_iter().map(|c| c.trim().to_string()).filter(|c| !c.is_empty()).collect();
@@ -570,7 +578,9 @@ mod tests {
         assert_eq!((d.delay_ms, d.max_chars), (350, 400));
         assert!(d.ignore.iter().any(|c| c == "Alacritty"));
         let c = parse("[select]\nenabled = true\ndelay_ms = 0\nmax_chars = 80\nignore = [\" Emacs \", \"\"]\n", None).unwrap().select;
-        assert_eq!(c, SelectConfig { enabled: true, delay_ms: 0, max_chars: 80, ignore: vec!["Emacs".into()] });
+        assert_eq!(c, SelectConfig { enabled: true, delay_ms: 0, max_chars: 80, ignore: vec!["Emacs".into()], close_after_ms: 8000 });
+        assert_eq!(parse("[select]\nclose_after_ms = 0\n", None).unwrap().select.close_after_ms, 0);
+        assert!(parse("[select]\nclose_after_ms = 700000\n", None).unwrap_err().to_string().contains("select.close_after_ms"));
         assert!(parse("[select]\ndelay_ms = 9000\n", None).unwrap_err().to_string().contains("select.delay_ms"));
         assert!(parse("[select]\nmax_chars = 0\n", None).unwrap_err().to_string().contains("select.max_chars"));
         assert!(parse("[select]\nauto = true\n", None).is_err());

@@ -69,7 +69,7 @@ fn color(c: PockColor) -> Color {
 }
 
 pub fn window_size(monitor_w: f32, monitor_h: f32) -> Size {
-    let w = (monitor_w * 0.5).clamp(760.0, 1280.0).min(monitor_w * 0.95);
+    let w = (monitor_w * 0.5).clamp(820.0, 1280.0).min(monitor_w * 0.95);
     let h = (monitor_h * 0.6).clamp(480.0, 880.0).min(monitor_h * 0.9);
     Size::new(w.round(), h.round())
 }
@@ -653,7 +653,7 @@ mod tests {
 
     #[test]
     fn small_screens_get_a_usable_window_that_still_fits() {
-        assert_eq!(window_size(1366.0, 768.0), Size::new(760.0, 480.0));
+        assert_eq!(window_size(1366.0, 768.0), Size::new(820.0, 480.0));
         assert_eq!(window_size(800.0, 500.0), Size::new(760.0, 450.0));
     }
 

@@ -716,6 +716,14 @@ impl Desktop for WaylandDesktop {
         Ok(true)
     }
 
+    fn sees_keys(&self) -> bool {
+        false
+    }
+
+    fn hovered(&self) -> bool {
+        self.state.on_popup().is_some()
+    }
+
     fn follow_pointer(&mut self, _on: bool) -> Result<(), DesktopError> {
         Ok(())
     }

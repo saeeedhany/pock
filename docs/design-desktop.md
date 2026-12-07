@@ -19,7 +19,7 @@ The old loop handled each X event as it arrived, and later events were filtered 
 
 ## Kept
 
-The `pock::x11` module keeps its public paths through re-exports, so the X11 test suite runs unchanged against the real daemon. The archive and review window still read monitors and resources from X directly; that belongs to the Wayland step.
+The `pock::x11` module keeps its public paths through re-exports, so the X11 test suite runs unchanged against the real daemon. The archive and review window read Xresources from X when it is there, and on Wayland size themselves from the Wayland outputs.
 
 ## Wayland
 
@@ -34,7 +34,9 @@ The `pock::x11` module keeps its public paths through re-exports, so the X11 tes
 7. The focused app and its window come from sway or Hyprland IPC.
 8. Screen reading: each output is copied through wlr screencopy and laid into one image in global logical coordinates, shrunk to logical size on scaled outputs, so OCR regions mean the same thing as on X11. The overlay is a layer surface per output with exclusive keyboard, showing the dimmed copy with the dragged box bright and outlined, and a crosshair through the cursor shape protocol. `pock window` reads the rectangle sway or Hyprland reports for the focused window.
 
-Not there yet: following the pointer (Wayland has no global motion), dismissing a select popup with any key, and rotated outputs when reading the screen. The archive window is a normal Wayland window through iced, sized for the output under the pointer (Hyprland) or the focused window (sway).
+A translate on select peek cannot be dismissed by a key press elsewhere, since Wayland hides those, so on Wayland it closes after `select.close_after_ms` (8 seconds by default), unless the pointer is over it then, in which case it waits another round. The `Desktop` trait says whether a backend sees outside keys and whether the pointer is over the popup.
+
+Not there yet: following the pointer (Wayland has no global motion) and rotated outputs when reading the screen. The archive window is a normal Wayland window through iced, sized for the output under the pointer (Hyprland) or the focused window (sway).
 
 ## Tests
 
@@ -42,4 +44,4 @@ Not there yet: following the pointer (Wayland has no global motion), dismissing 
 
 ## Next
 
-Select mode polish and a release.
+A try on real Hyprland, then a release.
