@@ -2,7 +2,7 @@
 name = "pock"
 version = "0.3.0"
 edition = "2024"
-description = "Fast translator for X11 desktops"
+description = "Fast translator for X11 and Wayland desktops"
 license = "MIT"
 
 [[bin]]
@@ -30,7 +30,7 @@ tiny-skia = "0.12"
 cosmic-text = "0.19"
 x11rb = { version = "0.14", features = ["randr", "xfixes", "xinput", "xkb"] }
 base64 = "0.22"
-iced = { version = "0.14", default-features = false, features = ["tiny-skia", "x11", "crisp", "thread-pool"] }
+iced = { version = "0.14", default-features = false, features = ["tiny-skia", "x11", "wayland", "crisp", "thread-pool"] }
 zip = { version = "9.9.0", default-features = false, features = ["deflate"] }
 sha1_smol = "1.0.1"
 smithay-client-toolkit = { version = "0.21", default-features = false }

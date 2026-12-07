@@ -34,7 +34,7 @@ The `pock::x11` module keeps its public paths through re-exports, so the X11 tes
 7. The focused app and its window come from sway or Hyprland IPC.
 8. Screen reading: each output is copied through wlr screencopy and laid into one image in global logical coordinates, shrunk to logical size on scaled outputs, so OCR regions mean the same thing as on X11. The overlay is a layer surface per output with exclusive keyboard, showing the dimmed copy with the dragged box bright and outlined, and a crosshair through the cursor shape protocol. `pock window` reads the rectangle sway or Hyprland reports for the focused window.
 
-Not there yet: following the pointer (Wayland has no global motion), dismissing a select popup with any key, and rotated outputs when reading the screen. The archive window still runs through XWayland.
+Not there yet: following the pointer (Wayland has no global motion), dismissing a select popup with any key, and rotated outputs when reading the screen. The archive window is a normal Wayland window through iced, sized for the output under the pointer (Hyprland) or the focused window (sway).
 
 ## Tests
 
@@ -42,4 +42,4 @@ Not there yet: following the pointer (Wayland has no global motion), dismissing 
 
 ## Next
 
-Select mode polish, the archive window under Wayland, then a release.
+Select mode polish and a release.

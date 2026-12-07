@@ -1,6 +1,6 @@
 # pock
 
-A fast translator for X11 desktops like dwm, i3 and bspwm.
+A fast translator for Linux desktops: X11 window managers like dwm, i3 and bspwm, and Wayland compositors like sway and Hyprland.
 
 Select text in any program, press your shortcut, and a popup next to the mouse shows the translation. It can also read text you cannot select, such as labels, menus and text inside images. pock is also a command line translator that works in pipes and scripts, with automatic fallback between engines and a searchable local history.
 
@@ -82,7 +82,19 @@ super + t
     pock popup
 ```
 
-`pock popup` starts the daemon the first time if it is not running. To have it ready from login, add `pock daemon &` to `.xinitrc` or your autostart.
+In sway:
+
+```
+bindsym $mod+t exec pock popup
+```
+
+In Hyprland:
+
+```
+bind = SUPER, T, exec, pock popup
+```
+
+`pock popup` starts the daemon the first time if it is not running. To have it ready from login, add `pock daemon &` to `.xinitrc` or your autostart, `exec pock daemon` to the sway config, or `exec-once = pock daemon` to the Hyprland config.
 
 The popup translates whatever is highlighted (the primary selection, or the clipboard when nothing is highlighted). It never touches your clipboard unless you copy, and it only appears on its own when you turn on translate on select (below).
 
@@ -195,6 +207,8 @@ super + shift + t
     pock ocr
 ```
 
+In sway, `bindsym $mod+Shift+t exec pock ocr`; in Hyprland, `bind = SUPER SHIFT, T, exec, pock ocr`.
+
 The screen freezes and dims, so menus and tooltips stay put. Then:
 
 1. Click a line of text to read that line.
@@ -224,6 +238,17 @@ scale = 2
 `languages` lists Tesseract languages to try; only the installed ones are used, and each line keeps the language that read it most confidently. `scale` (1 to 4) enlarges the image before reading, which helps with small interface fonts.
 
 `pock window` reads all the text in the focused window at once, with no clicking, and shows its translation in the popup. Paragraphs stay apart, and long text scrolls with `j` and `k`. Bind it next to the others, for example `super+shift+w`. When the window manager does not say which window is focused, the window under the mouse is read. `pock window --print` prints the text instead, like `pock ocr --print`.
+
+## Wayland
+
+pock runs natively on Wayland compositors that offer the wlroots protocols it needs: layer shell for the popup and the screen overlay, data control for the selection and clipboard, and screencopy for reading the screen. sway and Hyprland have all of them, and other wlroots compositors such as river and Wayfire should too, though sway is the one pock is tested on. Without layer shell, as on GNOME, pock falls back to X11 through XWayland, where it only sees X11 programs. Set `POCK_BACKEND=x11` or `POCK_BACKEND=wayland` to choose.
+
+A few things work differently, because Wayland keeps programs from watching each other:
+
+1. The popup opens next to the mouse and stays there. It cannot follow the mouse across other windows, but `space` still pins it so you can drag it.
+2. A click outside closes the popup, and that click does not reach the window under it.
+3. A translate on select peek cannot see your key presses, so it stays until you select something else, or until you click it and press Escape.
+4. `pock window` reads the focused window, which pock learns from sway or Hyprland.
 
 ## Pronunciation
 

@@ -95,6 +95,7 @@ fn screen(config: &Config) -> (Colors, Option<Monitor>) {
             Some((xres, monitor))
         })
         .unwrap_or_default();
+    let monitor = if crate::wayland::wanted() { crate::wayland::active_monitor().or(monitor) } else { monitor };
     let t = theme::load(config, &xres);
     let colors = Colors { bg: color(t.background), fg: color(t.foreground), dim: color(t.dim), accent: color(t.accent), border: color(t.border) };
     (colors, monitor)

@@ -813,3 +813,23 @@ fn window_reads_the_focused_window() {
     assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
     assert!(String::from_utf8_lossy(&out.stdout).contains("Good morning"), "{}", String::from_utf8_lossy(&out.stdout));
 }
+
+fn sway_tree() -> String {
+    let sock = std::env::var("SWAYSOCK").unwrap();
+    String::from_utf8(std::process::Command::new("swaymsg").args(["-s", &sock, "-t", "get_tree"]).output().unwrap().stdout).unwrap()
+}
+
+#[test]
+#[ignore]
+fn archive_opens_as_a_wayland_window() {
+    let d = start();
+    let mut child = env_cmd(d.dir.path(), &bin()).arg("archive").stderr(std::process::Stdio::piped()).spawn().unwrap();
+    let shown = wait_until(8000, || sway_tree().contains("\"app_id\": \"pock\""));
+    if shown && std::env::var_os("POCK_TEST_DUMP").is_some() {
+        std::thread::sleep(Duration::from_millis(800));
+        dump();
+    }
+    let _ = child.kill();
+    let out = child.wait_with_output().unwrap();
+    assert!(shown, "no pock window in sway: {}", String::from_utf8_lossy(&out.stderr));
+}

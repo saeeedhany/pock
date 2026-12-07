@@ -490,6 +490,22 @@ impl WaylandDesktop {
     }
 }
 
+pub fn wanted() -> bool {
+    let backend = std::env::var("POCK_BACKEND").ok();
+    let display = std::env::var("WAYLAND_DISPLAY").ok();
+    matches!(crate::daemon::backend(backend.as_deref(), display.as_deref()), Ok(None | Some(crate::daemon::Backend::Wayland)))
+}
+
+pub fn active_monitor() -> Option<Monitor> {
+    let d = WaylandDesktop::connect().ok()?;
+    let monitors: Vec<Monitor> = d.state.monitors().into_iter().map(|(_, m)| m).collect();
+    let at = d.ipc.pointer().or_else(|| d.ipc.focused().and_then(|f| f.rect).map(|r| ((r.x + r.w as i32 / 2) as i16, (r.y + r.h as i32 / 2) as i16)));
+    match at {
+        Some(p) => Some(crate::desktop::monitor_at(&monitors, p)),
+        None => monitors.first().copied(),
+    }
+}
+
 impl Desktop for WaylandDesktop {
     fn waker(&self) -> Waker {
         let (conn, qh) = (self.conn.clone(), self.qh.clone());
