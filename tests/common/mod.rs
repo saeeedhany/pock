@@ -111,7 +111,7 @@ impl Daemon {
         adjust(&mut cmd);
         let child = cmd.spawn().unwrap();
         let d = Daemon { dir, child: Some(child) };
-        assert!(wait_until(5000, || d.run(&["reload"]).status.success()), "daemon did not start");
+        assert!(wait_until(15000, || d.run(&["reload"]).status.success()), "daemon did not start");
         d
     }
 

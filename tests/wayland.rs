@@ -61,6 +61,7 @@ struct Seat {
     keymap: Mutex<(String, u32)>,
     _keymap_file: Mutex<Option<std::fs::File>>,
     time: Mutex<u32>,
+    at: Mutex<(u32, u32)>,
 }
 
 fn seat() -> &'static Seat {
@@ -100,6 +101,7 @@ fn seat() -> &'static Seat {
             keymap: Mutex::new(("us".to_string(), 0)),
             _keymap_file: Mutex::new(None),
             time: Mutex::new(1),
+            at: Mutex::new((0, 0)),
         };
         seat.layout("us", 0);
         queue.roundtrip(&mut client).unwrap();
@@ -204,6 +206,7 @@ impl Seat {
     }
 
     fn move_to(&self, x: u32, y: u32) {
+        *self.at.lock().unwrap() = (x, y);
         self.pointer.motion_absolute(self.tick(), x, y, WIDTH, HEIGHT);
         self.pointer.frame();
         self.flush();
@@ -295,10 +298,12 @@ fn pixel(img: &[u8], x: u32, y: u32) -> [u8; 3] {
 
 fn popup_box(img: &[u8]) -> Option<(u32, u32, u32, u32)> {
     let bg = *BG.lock().unwrap();
+    let (cx, cy) = *seat().at.lock().unwrap();
+    let cursor = |x: u32, y: u32| x + 4 >= cx && x < cx + 32 && y + 4 >= cy && y < cy + 40;
     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
-            if pixel(img, x, y) != bg {
+            if pixel(img, x, y) != bg && !cursor(x, y) {
                 (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
             }
         }
@@ -347,9 +352,9 @@ fn gone() -> bool {
 fn start() -> Daemon {
     let s = seat();
     s.layout("us", 0);
-    s.move_to(5, 5);
+    s.move_to(WIDTH - 1, HEIGHT - 1);
     let d = Daemon::start();
-    *BG.lock().unwrap() = pixel(&s.capture(), WIDTH - 1, HEIGHT - 1);
+    *BG.lock().unwrap() = pixel(&s.capture(), WIDTH / 2, HEIGHT - 1);
     assert!(gone(), "screen should be empty before the test, found {:?}", dump());
     d
 }
