@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>pock: translate anything on your screen</title>
-<meta name="description" content="pock is a fast translator for x11 desktops like dwm. select text, press a key, and the translation appears next to your mouse. english and arabic both ways, text on screen with tesseract, a command line and a local history.">
+<meta name="description" content="pock is a fast translator for x11 desktops like dwm. select text, press a key, and the translation appears next to your mouse. english and arabic both ways, text on screen with tesseract, a history you can search and review, anki cards and a command line.">
 <meta property="og:title" content="pock">
 <meta property="og:description" content="select text, press a key, and the translation appears next to your mouse.">
 <meta property="og:image" content="https://pock.saeed.cool/media/hero.webp">
@@ -29,24 +29,30 @@
     <h1><span class="sel">translate anything on your screen</span></h1>
     <p class="lead">pock is a translator for x11 desktops like dwm, i3 and bspwm. select text in any program, press a key, and the translation appears next to your mouse. english and arabic both ways, and any other language when you ask.</p>
     <div class="install">
-      <code>cargo install --git https://github.com/<wbr>saeeedhany/pock</code>
-      <button class="copy" type="button" data-copy="cargo install --git https://github.com/saeeedhany/pock">copy</button>
+      <div class="ways" role="tablist" aria-label="how to install">
+        <button type="button" role="tab" aria-selected="true" data-cmd="yay -S pock-bin">arch</button>
+        <button type="button" role="tab" aria-selected="false" data-cmd="cargo install --git https://github.com/saeeedhany/pock">cargo</button>
+      </div>
+      <div class="cmd">
+        <code>yay -S pock-bin</code>
+        <button class="copy" type="button" data-copy="yay -S pock-bin">copy</button>
+      </div>
     </div>
   </div>
-  <figure>
-    <video controls muted loop playsinline preload="auto" width="1440" height="810" poster="media/hero.webp" aria-label="a sentence is selected in a web page, super and a are pressed, and a popup next to the mouse shows its arabic translation">
-      <source src="media/hero.webm" type="video/webm">
-      <source src="media/hero.mp4" type="video/mp4">
-    </video>
-    <div class="clipkeys">
-      <button class="full" type="button" data-clip="intro">full screen</button>
-      <button class="toggle" type="button" data-clip="intro">play</button>
+  <figure class="demo">
+    <div class="sheet" id="passage">
+      <p class="ptitle"><span class="s" data-k="title">a slow morning in the old city</span></p>
+      <p class="pmeta">field notes, day three</p>
+      <p><span class="s" data-k="s1">The market wakes up before the sun does.</span> <span class="s" data-k="s2">Bakers stack warm bread on wooden boards while the first tea of the day is poured.</span></p>
+      <p><span class="s" data-k="s3">Nobody here is in a hurry, and somehow everything still gets done on time.</span></p>
+      <p class="rtl" lang="ar" dir="rtl"><span class="s" data-k="s4">كيف حالك اليوم؟</span></p>
+      <p><span class="s" data-k="s5">By noon the streets are full.</span> <span class="s" data-k="s6">A man sells oranges from a cart, children run between the stalls, and an old radio plays songs that everyone seems to know by heart.</span></p>
     </div>
-    <figcaption>select, press super+a, read. escape closes it.</figcaption>
+    <figcaption><span class="fine">select a sentence or a single word, like run.</span><span class="coarse">tap a sentence.</span> space pins the popup, escape closes it. the translations are saved in this page; pock asks a real engine.</figcaption>
   </figure>
 </section>
 
-<section id="translate" class="row">
+<section id="translate" class="row flip">
   <div class="side">
     <h2>select and translate</h2>
     <p>highlight a word or a paragraph and press your key. there is nothing to copy and no window to switch to. english turns into arabic, arabic turns into english, and a single word comes with its dictionary.</p>
@@ -66,6 +72,27 @@
       <button class="toggle" type="button" data-clip="translate">play</button>
     </div>
     <figcaption>one word with its dictionary, then an arabic question into english and french.</figcaption>
+  </figure>
+</section>
+
+<section id="select" class="row">
+  <div class="side">
+    <h2>or skip the key</h2>
+    <p>turn on translate on select and the popup opens by itself a moment after you highlight text. it stays where it opened and leaves the keyboard with your program, so you can keep typing. any key or a click elsewhere closes it, and a click on it gives you every popup key. terminals are left alone, where selecting usually means copying.</p>
+    <ul class="keys">
+      <li><kbd>pock select</kbd> turn it on or off</li>
+    </ul>
+  </div>
+  <figure>
+    <video controls muted loop playsinline preload="none" width="1440" height="810" poster="media/select.webp" aria-label="a sentence is selected with the mouse and its arabic translation opens on its own, then an arabic line is selected and its english translation opens, with no key pressed">
+      <source src="media/select.webm" type="video/webm">
+      <source src="media/select.mp4" type="video/mp4">
+    </video>
+    <div class="clipkeys">
+      <button class="full" type="button" data-clip="select">full screen</button>
+      <button class="toggle" type="button" data-clip="select">play</button>
+    </div>
+    <figcaption>a sentence, then an arabic line, and no key pressed.</figcaption>
   </figure>
 </section>
 
@@ -95,7 +122,7 @@
   <div class="head">
     <h2>text you cannot select</h2>
     <div>
-      <p>labels, buttons, menus and text inside pictures. press the screen key and everything freezes, so menus and tooltips stay put. click a line or drag a box around it. pock reads it with tesseract on your own machine, then translates it. press e to change the text, when a word comes out wrong or you want a different one, and it translates again.</p>
+      <p>labels, buttons, menus and text inside pictures. press the screen key and everything freezes, so menus and tooltips stay put. click a line or drag a box around it. pock reads it with tesseract on your own machine, then translates it. press e to change the text when a word comes out wrong, and it translates again. to read a whole window at once, run <code>pock window</code>.</p>
       <ul class="keys">
         <li><kbd>super+shift+a</kbd> freeze the screen</li>
         <li><kbd>click</kbd> read one line</li>
@@ -149,13 +176,38 @@
   </figure>
 </section>
 
-<section id="anki" class="row flip">
+<section id="archive" class="row flip">
+  <div class="side">
+    <h2>everything you looked up</h2>
+    <p><code>pock archive</code> opens your history in its own window. search as you type, star what is worth keeping, step through language pairs, and open any entry in the popup again. press v and it quizzes you on your starred words, bringing each one back after a gap that grows the better you know it.</p>
+    <ul class="keys">
+      <li><kbd>/</kbd> search</li>
+      <li><kbd>S</kbd> only starred</li>
+      <li><kbd>v</kbd> review</li>
+      <li><kbd>1</kbd> to <kbd>4</kbd> how well you knew it</li>
+    </ul>
+  </div>
+  <figure>
+    <video controls muted loop playsinline preload="none" width="984" height="664" poster="media/archive.webp" aria-label="the archive window lists past translations, a search for mor finds good morning, the list is narrowed to starred words, and a review shows run, reveals its arabic translation and dictionary, and moves on to bread">
+      <source src="media/archive.webm" type="video/webm">
+      <source src="media/archive.mp4" type="video/mp4">
+    </video>
+    <div class="clipkeys">
+      <button class="full" type="button" data-clip="archive">full screen</button>
+      <button class="toggle" type="button" data-clip="archive">play</button>
+    </div>
+    <figcaption>search, starred only, then a short review.</figcaption>
+  </figure>
+</section>
+
+<section id="anki" class="row">
   <div class="side">
     <h2>straight into anki</h2>
     <p>star a word with <kbd>f</kbd> and it becomes an anki flashcard: the word on the front, and on the back its translation, how it is read, its dictionary lines and an example. if anki is closed, the word waits and goes the next time it is open.</p>
     <ul class="keys">
       <li><kbd>f</kbd> star it and send it to anki</li>
       <li><kbd>pock anki sync</kbd> send the words that waited</li>
+      <li><kbd>pock anki export</kbd> a deck file of your starred words</li>
     </ul>
   </div>
   <figure>
@@ -174,7 +226,7 @@
 <section id="cli" class="wide">
   <div class="head">
     <h2>in the terminal too</h2>
-    <p>pock is also a command line translator for pipes and scripts. when one engine fails it falls back to the next, and <code>--json</code> hands you everything. every translation goes into a history on your machine: search it, star the ones worth keeping for anki, or export it as csv, tsv or json.</p>
+    <p>pock is also a command line translator for pipes and scripts, and <code>--json</code> hands you everything. when one engine fails it falls back to the next: google, mymemory, a libretranslate server on your own machine, or deepl with your key. every translation goes into a history you can search and export as csv, tsv or json.</p>
   </div>
   <div class="pair">
     <figure>
@@ -223,11 +275,16 @@
 <section id="install" class="columns">
   <div class="side">
     <h2>install</h2>
-    <p>pock needs rust to build and an x11 session to show the popup. the command line works anywhere.</p>
+    <p>the popup needs an x11 session. the command line works anywhere.</p>
     <ol class="steps">
       <li>
-        <p>build and install it</p>
+        <p>install it, whichever way suits you</p>
+        <p class="label">arch, from the aur, prebuilt or built from source</p>
+        <pre><code>yay -S pock-bin
+yay -S pock</code></pre>
+        <p class="label">anywhere with rust</p>
         <pre><code>cargo install --git https://github.com/saeeedhany/pock</code></pre>
+        <p class="label">or take the binary from the <a href="https://github.com/saeeedhany/pock/releases">releases page</a></p>
       </li>
       <li>
         <p>for text on screen, add tesseract with english and arabic</p>
@@ -257,6 +314,9 @@ secondary = "en"
 popup = "super+a"
 ocr = "super+shift+a"
 
+[select]
+enabled = true
+
 [anki]
 enabled = true</code></pre>
   </div>
@@ -268,6 +328,14 @@ enabled = true</code></pre>
   <p>text goes only to the engine that translates it. reading the screen, the history and everything else stay on your machine.</p>
   <p><a href="https://github.com/saeeedhany/pock">source on github</a>, mit license. built by <a href="https://saeed.cool">saeed</a>.</p>
 </footer>
+
+<div class="popup" id="popup" role="dialog" aria-label="translation" hidden>
+  <div class="phead"><span class="pdir"></span><span class="pmark"><span class="pstar" hidden>★</span><span class="peng">google</span><span class="ppin" hidden></span></span></div>
+  <div class="psrc"></div>
+  <div class="pbody" aria-live="polite"></div>
+  <div class="pnote" hidden></div>
+  <div class="pkeys"></div>
+</div>
 
 </body>
 </html>
