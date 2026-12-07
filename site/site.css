@@ -70,8 +70,9 @@ section { padding-top: 112px; }
 .wide .head p { margin: 0; max-width: 64ch; }
 .pair { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
 
-.caps-row { grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); }
-.caps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 26px 0 0; padding: 0; list-style: none; }
+.caps-wide .head { align-items: center; }
+.caps-wide .head p { margin-top: 12px; }
+.caps { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; margin: 0; padding: 0; list-style: none; }
 .cap {
   display: flex;
   flex-direction: column;
@@ -291,7 +292,7 @@ footer { margin-top: 120px; padding-top: 28px; padding-bottom: 56px; border-top:
 footer p { margin: 0 0 6px; max-width: 70ch; }
 
 @media (max-width: 900px) {
-  .row, .row.flip, .caps-row, .columns, .wide .head, .pair { grid-template-columns: minmax(0, 1fr); gap: 28px; }
+  .row, .row.flip, .columns, .wide .head, .pair { grid-template-columns: minmax(0, 1fr); gap: 28px; }
   .row.flip > figure { order: 0; }
   .wide .head { align-items: start; gap: 12px; }
   .caps { grid-template-columns: repeat(3, minmax(0, 1fr)); }

@@ -184,7 +184,7 @@ test("every clip can be opened full screen", async () => {
 const box = (page, sel) => page.$eval(sel, (e) => { const r = e.getBoundingClientRect(); return { l: r.left, r: r.right, t: r.top + scrollY, b: r.bottom + scrollY, w: r.width }; });
 
 test("rows sit side by side on a desktop and stack on a phone", async () => {
-  for (const id of ["top", "translate", "select", "follow", "keys", "archive", "anki"]) {
+  for (const id of ["top", "translate", "select", "follow", "archive", "anki"]) {
     const wide = await open();
     const t = await box(wide.page, `#${id} .side`);
     const f = await box(wide.page, `#${id} figure`);
@@ -202,13 +202,13 @@ test("rows sit side by side on a desktop and stack on a phone", async () => {
 test("clips swap sides from one row to the next", async () => {
   const { context, page } = await open();
   for (const id of ["translate", "follow", "archive"]) assert.ok((await box(page, `#${id} figure`)).l < (await box(page, `#${id} .side`)).l, `${id} clip first`);
-  for (const id of ["top", "select", "keys", "anki"]) assert.ok((await box(page, `#${id} .side`)).l < (await box(page, `#${id} figure`)).l, `${id} text first`);
+  for (const id of ["top", "select", "anki"]) assert.ok((await box(page, `#${id} .side`)).l < (await box(page, `#${id} figure`)).l, `${id} text first`);
   await context.close();
 });
 
 test("wide sections show the clip at full width", async () => {
   const { context, page } = await open();
-  for (const id of ["ocr", "themes"]) {
+  for (const id of ["ocr", "keys", "themes"]) {
     const s = await box(page, `#${id}`);
     const f = await box(page, `#${id} figure`);
     assert.ok(f.w >= s.w * 0.95, `${id}: clip ${f.w} of ${s.w}`);
