@@ -47,6 +47,11 @@ REPLIES = [
     ("auto", "en", "مرحبا بكم في مكتبة المدينة", plain("ar", ["Welcome to the city library"])),
     ("auto", "ar", "good morning", plain("en", ["صباح الخير"], "sabah alkhayr")),
     ("auto", "ar", "see you tomorrow", plain("en", ["أراك غدا"], "arak ghadan")),
+    ("auto", "ar", "bread", plain("en", ["خبز"], "khubz")),
+    ("auto", "ar", "market", plain("en", ["سوق"], "suq")),
+    ("auto", "ar", "coffee", plain("en", ["قهوة"], "qahwa")),
+    ("auto", "ar", "library", plain("en", ["مكتبة"], "maktaba")),
+    ("auto", "en", "شكرا جزيلا", plain("ar", ["Thank you very much"])),
 ]
 
 if __name__ == "__main__":

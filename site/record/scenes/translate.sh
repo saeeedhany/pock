@@ -29,4 +29,5 @@ glide 420 700 800
 click
 pause 600
 POSTER_AT=5.4
+COVER="drawbox=x=0:y=0:w=90:h=24:color=0x161717:t=fill"
 clip_stop translate 90 0 1440 810

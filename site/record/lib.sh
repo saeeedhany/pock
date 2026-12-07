@@ -212,7 +212,7 @@ clip_stop() {
   wait "$FFMPEG_PID" || true
   FFMPEG_PID=""
   mkdir -p "$out"
-  local crop="crop=$w:$h:$x:$y,scale='min(1600,iw)':-2:flags=lanczos,format=yuv420p"
+  local crop="crop=$w:$h:$x:$y,${COVER:+$COVER,}scale='min(1600,iw)':-2:flags=lanczos,format=yuv420p"
   ffmpeg -loglevel error -y -i "$DEMO/$name.mkv" -vf "$crop" -an -c:v libvpx-vp9 -b:v 0 -crf 38 -row-mt 1 -deadline good -cpu-used 2 "$out/$name.webm"
   ffmpeg -loglevel error -y -i "$DEMO/$name.mkv" -vf "$crop" -an -c:v libx264 -crf 28 -preset slow -movflags +faststart "$out/$name.mp4"
   ffmpeg -loglevel error -y -ss "${POSTER_AT:-0}" -i "$DEMO/$name.mkv" -vf "$crop" -frames:v 1 -c:v libwebp -quality 82 "$out/$name.webp"
