@@ -31,8 +31,19 @@ impl Drop for Owner {
     }
 }
 
+const RUN: &str = "xvfb-run -a -s \"-screen 0 1280x1024x24\" cargo test --test x11 -- --ignored --test-threads=1";
+
 fn connect() -> (RustConnection, usize) {
-    x11rb::connect(None).expect("run these tests under xvfb-run")
+    let (conn, screen) = x11rb::connect(None).unwrap_or_else(|e| panic!("no X display ({e}), run: {RUN}"));
+    let s = &conn.setup().roots[screen];
+    assert!(
+        s.width_in_pixels >= 1280 && s.height_in_pixels >= 1024 && s.root_depth == 24,
+        "the X11 tests need a 1280x1024 screen at depth 24, this one is {}x{} at depth {}, run: {RUN}",
+        s.width_in_pixels,
+        s.height_in_pixels,
+        s.root_depth
+    );
+    (conn, screen)
 }
 
 fn owner(clipboard: bool, data: Vec<u8>, mode: Mode) -> Owner {
