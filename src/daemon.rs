@@ -1,19 +1,14 @@
-use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use x11rb::connection::Connection;
-use x11rb::protocol::Event;
-use x11rb::protocol::xproto::{ClientMessageEvent, ConnectionExt as _, EventMask, KeyPressEvent, Window};
-use x11rb::rust_connection::RustConnection;
-
-use crate::app::MAX_INPUT_BYTES;
 use crate::config::{self, Config, OcrConfig};
+use crate::desktop::{Capture, Desktop, DesktopError, Gesture, Input, Monitor, Waker, gesture};
 use crate::engine::{self, Chain};
 use crate::history::Store;
 use crate::ipc::{Request, Response, Server};
+use crate::keys::{self, Bindings, KeyIntent, TypingKey};
 use crate::model::Translation;
 use crate::ocr::{self, Region};
 use crate::popup::motion::Motion;
@@ -23,11 +18,8 @@ use crate::route;
 use crate::select::{self, Debounce};
 use crate::speech::Speaker;
 use crate::theme::{self, Theme};
-use crate::x11::overlay::{self, Capture, Gesture, Overlay};
-use crate::x11::{self, Atoms, Bindings, Clipboard, KeyIntent, Keymap, Monitor, PopupWindow, TypingKey, Which, X11Error};
+use crate::x11::{X11Desktop, X11Error};
 
-const SELECTION_TIMEOUT: Duration = Duration::from_millis(300);
-const GRAB_ATTEMPTS: u32 = 40;
 const GAP: i16 = 12;
 const CANCELLED: &str = "cancelled";
 const MIN_BOX_HEIGHT: u32 = 10;
@@ -40,17 +32,13 @@ pub enum DaemonError {
     #[error(transparent)]
     X11(#[from] X11Error),
     #[error(transparent)]
+    Desktop(#[from] DesktopError),
+    #[error(transparent)]
     Ipc(#[from] crate::ipc::IpcError),
     #[error(transparent)]
     Config(#[from] config::ConfigError),
     #[error("{0}")]
     Other(String),
-}
-
-impl From<x11rb::errors::ConnectionError> for DaemonError {
-    fn from(e: x11rb::errors::ConnectionError) -> DaemonError {
-        DaemonError::X11(e.into())
-    }
 }
 
 enum Msg {
@@ -69,25 +57,10 @@ struct AnkiQueue {
 }
 
 struct OcrSession {
-    overlay: Overlay,
     capture: Capture,
     press: Option<(i16, i16)>,
     drag_to: Option<(i16, i16)>,
     reply: Option<Sender<Response>>,
-}
-
-struct Waker {
-    conn: Arc<RustConnection>,
-    window: Window,
-    atom: u32,
-}
-
-impl Waker {
-    fn wake(&self) {
-        let ev = ClientMessageEvent::new(32, self.window, self.atom, [0u32; 5]);
-        let _ = self.conn.send_event(false, self.window, EventMask::NO_EVENT, ev);
-        let _ = self.conn.flush();
-    }
 }
 
 struct Settings {
@@ -98,15 +71,8 @@ struct Settings {
     speaker: Speaker,
 }
 
-struct Daemon {
-    conn: Arc<RustConnection>,
-    screen: usize,
-    root: Window,
-    atoms: Atoms,
-    control: Window,
-    window: PopupWindow,
-    clipboard: Clipboard,
-    keymap: Keymap,
+struct Daemon<D: Desktop> {
+    desktop: D,
     settings: Settings,
     config_path: PathBuf,
     store: Option<Store>,
@@ -114,8 +80,7 @@ struct Daemon {
     controller: Controller,
     tx: Sender<Msg>,
     rx: Receiver<Msg>,
-    waker: Arc<Waker>,
-    pending: VecDeque<Event>,
+    waker: Waker,
     frame: Option<Frame>,
     anchor: (i16, i16),
     monitor: Monitor,
@@ -132,10 +97,10 @@ struct Daemon {
     debounce: Debounce,
 }
 
-fn load_settings(conn: &RustConnection, root: Window, atoms: &Atoms, path: &Path, tx: &Sender<Msg>, waker: &Arc<Waker>) -> Result<Settings, DaemonError> {
+fn load_settings(resources: &str, path: &Path, tx: &Sender<Msg>, waker: &Waker) -> Result<Settings, DaemonError> {
     let env_lang = std::env::var("LANG").ok();
     let config = config::load(path, env_lang.as_deref())?;
-    let theme = theme::load(&config, &x11::resource_text(conn, root, atoms));
+    let theme = theme::load(&config, resources);
     let bindings = Bindings::from_config(&config.keys).map_err(DaemonError::Other)?;
     for w in bindings.warnings() {
         eprintln!("pock: warning: {w}");
@@ -146,26 +111,20 @@ fn load_settings(conn: &RustConnection, root: Window, atoms: &Atoms, path: &Path
     let speech_waker = waker.clone();
     speaker.on_error(move |e| {
         if speech_tx.send(Msg::SpeechFailed(e.to_string())).is_ok() {
-            speech_waker.wake();
+            speech_waker();
         }
     });
     Ok(Settings { config, theme, bindings, chain, speaker })
 }
 
 pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
-    let (conn, screen) = x11rb::connect(None).map_err(X11Error::from)?;
-    let conn = Arc::new(conn);
-    let root = conn.setup().roots[screen].root;
-    let atoms = Atoms::new(conn.as_ref()).map_err(X11Error::from)?.reply().map_err(X11Error::from)?;
-    if !x11::use_xkb(conn.as_ref()).unwrap_or(false) {
-        eprintln!("pock: warning: no XKB, typing in a second keyboard layout will give first layout letters");
-    } else if let Err(e) = x11::watch_keymap(conn.as_ref()) {
-        eprintln!("pock: warning: keyboard layout changes will need a restart: {e}");
-    }
-    let control = x11::create_control_window(conn.as_ref(), screen)?;
+    serve(X11Desktop::connect()?, config_path, socket)
+}
+
+fn serve<D: Desktop>(desktop: D, config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
     let (tx, rx) = channel();
-    let waker = Arc::new(Waker { conn: conn.clone(), window: control, atom: atoms._POCK_WAKE });
-    let settings = load_settings(&conn, root, &atoms, config_path, &tx, &waker)?;
+    let waker = desktop.waker();
+    let settings = load_settings(&desktop.resources(), config_path, &tx, &waker)?;
     let store = match Store::open(&config::history_path()) {
         Ok(s) => Some(s),
         Err(e) => {
@@ -173,18 +132,10 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
             None
         }
     };
-    let keymap = Keymap::load(conn.as_ref())?;
-    let window = PopupWindow::create(conn.as_ref(), screen, true, &atoms)?;
-    if let Err(e) = x11::select_raw_buttons(conn.as_ref(), root) {
-        eprintln!("pock: warning: clicks outside the popup will not close it: {e}");
-    }
-    if let Err(e) = x11::watch_primary(conn.as_ref(), control, &atoms) {
-        eprintln!("pock: warning: translate on select needs the XFixes extension: {e}");
-    }
     let (tick_tx, tick_waker) = (tx.clone(), waker.clone());
     let debounce = Debounce::spawn(move || {
         if tick_tx.send(Msg::SelectTick).is_ok() {
-            tick_waker.wake();
+            tick_waker();
         }
     });
     let renderer = Renderer::new();
@@ -201,21 +152,14 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
         if ipc_tx.send(Msg::Ipc(req, reply_tx)).is_err() {
             return Response::error("daemon is shutting down");
         }
-        ipc_waker.wake();
+        ipc_waker();
         let answer = if waits { reply_rx.recv().ok() } else { reply_rx.recv_timeout(Duration::from_secs(10)).ok() };
         answer.unwrap_or_else(|| Response::error("daemon did not answer"))
     });
 
     let select_on = settings.config.select.enabled;
     let mut daemon = Daemon {
-        conn,
-        screen,
-        root,
-        atoms,
-        control,
-        window,
-        clipboard: Clipboard::default(),
-        keymap,
+        desktop,
         settings,
         config_path: config_path.to_path_buf(),
         store,
@@ -224,7 +168,6 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
         tx,
         rx,
         waker,
-        pending: VecDeque::new(),
         frame: None,
         anchor: (0, 0),
         monitor: Monitor { x: 0, y: 0, w: 1920, h: 1080 },
@@ -243,22 +186,15 @@ pub fn run(config_path: &Path, socket: &Path) -> Result<(), DaemonError> {
     daemon.event_loop()
 }
 
-impl Daemon {
+impl<D: Desktop> Daemon<D> {
     fn event_loop(&mut self) -> Result<(), DaemonError> {
         loop {
             if self.drain_messages()? {
                 return Ok(());
             }
-            let ev = self.conn.wait_for_event()?;
-            self.handle_event(ev)?;
-            loop {
-                if let Some(ev) = self.pending.pop_front() {
-                    self.handle_event(ev)?;
-                } else if let Some(ev) = self.conn.poll_for_event()? {
-                    self.handle_event(ev)?;
-                } else {
-                    break;
-                }
+            self.desktop.wait()?;
+            while let Some(input) = self.desktop.poll()? {
+                self.handle(input)?;
             }
             if std::mem::take(&mut self.pointer_moved)
                 && let Err(e) = self.track()
@@ -307,8 +243,8 @@ impl Daemon {
                 }
                 Msg::SelectTick => self.select_tick(),
             }
-            while let Some(ev) = self.pending.pop_front() {
-                self.handle_event(ev)?;
+            while let Some(input) = self.desktop.queued()? {
+                self.handle(input)?;
             }
         }
         Ok(false)
@@ -317,7 +253,7 @@ impl Daemon {
     fn handle_request(&mut self, req: Request) -> Response {
         match req {
             Request::Ping | Request::Quit => Response::ok(),
-            Request::Reload => match load_settings(&self.conn, self.root, &self.atoms, &self.config_path, &self.tx, &self.waker) {
+            Request::Reload => match load_settings(&self.desktop.resources(), &self.config_path, &self.tx, &self.waker) {
                 Ok(s) => {
                     self.settings.speaker.stop();
                     if s.config.select.enabled != self.settings.config.select.enabled {
@@ -347,7 +283,7 @@ impl Daemon {
         if self.ocr.is_some() {
             self.cancel_ocr(CANCELLED);
         }
-        let anchor = x11::pointer(self.conn.as_ref(), self.root)?;
+        let anchor = self.desktop.pointer()?;
         self.place_at(anchor)?;
         let text = match text {
             Some(t) => Some(t),
@@ -359,9 +295,9 @@ impl Daemon {
 
     fn place_at(&mut self, anchor: (i16, i16)) -> Result<(), DaemonError> {
         self.anchor = anchor;
-        self.monitors = x11::monitors(self.conn.as_ref(), self.root)?;
-        self.monitor = x11::monitor_at(&self.monitors, self.anchor);
-        self.rounded = self.window.is_argb() && x11::compositor_running(self.conn.as_ref(), self.screen).unwrap_or(false);
+        self.monitors = self.desktop.monitors()?;
+        self.monitor = crate::desktop::monitor_at(&self.monitors, self.anchor);
+        self.rounded = self.desktop.rounded();
         self.motion.reset();
         Ok(())
     }
@@ -373,17 +309,17 @@ impl Daemon {
 
     fn take_keyboard(&mut self) -> Result<(), DaemonError> {
         self.peek = false;
-        if self.window.is_visible() && !x11::grab_keyboard(self.conn.as_ref(), self.window.id, GRAB_ATTEMPTS)? {
+        if self.desktop.visible() && !self.desktop.grab_keyboard()? {
             eprintln!("pock: warning: could not grab the keyboard, use the mouse to close the popup");
         }
         Ok(())
     }
 
     fn select_tick(&mut self) {
-        if !self.select_on || self.ocr.is_some() || (self.window.is_visible() && !self.peek) {
+        if !self.select_on || self.ocr.is_some() || (self.desktop.visible() && !self.peek) {
             return;
         }
-        match x11::buttons_held(self.conn.as_ref(), self.root) {
+        match self.desktop.buttons_held() {
             Ok(true) => self.debounce.at(Instant::now() + HELD_RECHECK),
             Ok(false) => {
                 if let Err(e) = self.peek_selection() {
@@ -395,16 +331,14 @@ impl Daemon {
     }
 
     fn peek_selection(&mut self) -> Result<(), DaemonError> {
-        let classes = x11::focused_classes(self.conn.as_ref(), self.root, &self.atoms).unwrap_or_default();
+        let classes = self.desktop.focused_classes();
         if select::ignored(&classes, &self.settings.config.select.ignore) {
             return Ok(());
         }
-        let mut events = Vec::new();
-        let text = x11::read_selection(self.conn.as_ref(), self.control, &self.atoms, Which::Primary, SELECTION_TIMEOUT, MAX_INPUT_BYTES, &mut events);
-        self.pending.extend(events);
-        let showing = self.controller.popup().filter(|_| self.window.is_visible()).map(|p| p.source_text.as_str());
+        let text = self.desktop.primary();
+        let showing = self.controller.popup().filter(|_| self.desktop.visible()).map(|p| p.source_text.as_str());
         let Some(text) = text?.and_then(|t| select::wanted(&t, self.settings.config.select.max_chars, showing)) else { return Ok(()) };
-        let anchor = x11::pointer(self.conn.as_ref(), self.root)?;
+        let anchor = self.desktop.pointer()?;
         self.place_at(anchor)?;
         let effects = self.controller.open(Some(text));
         self.run(effects);
@@ -422,8 +356,8 @@ impl Daemon {
         }
         let effects = self.controller.dismiss();
         self.run(effects);
-        let opened = overlay::capture_root(self.conn.as_ref(), self.root)
-            .and_then(|capture| Overlay::open(self.conn.as_ref(), self.screen, &capture, self.settings.theme.accent).map(|o| (o, capture)));
+        let accent = self.settings.theme.accent;
+        let opened = self.desktop.capture().and_then(|capture| self.desktop.open_overlay(&capture, accent).map(|()| capture));
         let reply = match reply {
             Some(r) if !print => {
                 let _ = r.send(Response::ok());
@@ -432,7 +366,7 @@ impl Daemon {
             other => other,
         };
         match opened {
-            Ok((overlay, capture)) => self.ocr = Some(OcrSession { overlay, capture, press: None, drag_to: None, reply }),
+            Ok(capture) => self.ocr = Some(OcrSession { capture, press: None, drag_to: None, reply }),
             Err(e) => self.ocr_failed(reply, e.to_string()),
         }
     }
@@ -445,7 +379,7 @@ impl Daemon {
         if message == CANCELLED {
             return;
         }
-        let shown = x11::pointer(self.conn.as_ref(), self.root).map_err(DaemonError::from).and_then(|p| {
+        let shown = self.desktop.pointer().map_err(DaemonError::from).and_then(|p| {
             self.place_at(p)?;
             let mut effects = self.controller.reading();
             if let Some(id) = self.controller.current_id() {
@@ -460,7 +394,7 @@ impl Daemon {
 
     fn cancel_ocr(&mut self, message: &str) {
         let Some(s) = self.ocr.take() else { return };
-        if let Err(e) = s.overlay.close(self.conn.as_ref()) {
+        if let Err(e) = self.desktop.close_overlay() {
             eprintln!("pock: {e}");
         }
         self.ocr_failed(s.reply, message.to_string());
@@ -469,23 +403,23 @@ impl Daemon {
     fn update_box(&mut self) {
         let Some(s) = self.ocr.as_mut() else { return };
         let (Some(press), Some(to)) = (s.press, s.drag_to.take()) else { return };
-        let region = match overlay::gesture(press, to) {
+        let region = match gesture(press, to) {
             Gesture::Box(r) => Some(r),
             Gesture::Line(_) => None,
         };
-        if let Err(e) = s.overlay.show_box(self.conn.as_ref(), region) {
+        if let Err(e) = self.desktop.overlay_box(region) {
             self.cancel_ocr(&e.to_string());
         }
     }
 
     fn finish_ocr(&mut self, release: (i16, i16)) {
         let Some(s) = self.ocr.take() else { return };
-        let OcrSession { overlay, capture, press, reply, .. } = s;
-        if let Err(e) = overlay.close(self.conn.as_ref()) {
+        let OcrSession { capture, press, reply, .. } = s;
+        if let Err(e) = self.desktop.close_overlay() {
             eprintln!("pock: {e}");
         }
-        let monitors = x11::monitors(self.conn.as_ref(), self.root).unwrap_or_default();
-        let (region, click) = match overlay::gesture(press.unwrap_or(release), release) {
+        let monitors = self.desktop.monitors().unwrap_or_default();
+        let (region, click) = match gesture(press.unwrap_or(release), release) {
             Gesture::Line(p) => {
                 let (band, at) = ocr::line_target(p, &monitors);
                 (band, Some(at))
@@ -511,7 +445,7 @@ impl Daemon {
         if self.ocr.is_some() {
             return self.ocr_failed(reply, "the screen is already frozen".to_string());
         }
-        if self.window.is_visible() {
+        if self.desktop.visible() {
             let effects = self.controller.dismiss();
             self.run(effects);
             std::thread::sleep(UNCOVER);
@@ -523,16 +457,14 @@ impl Daemon {
     }
 
     fn window_capture(&mut self) -> Result<(Capture, Region, (i16, i16)), DaemonError> {
-        let conn = self.conn.as_ref();
-        let window = x11::target_window(conn, self.root, &self.atoms)?.ok_or_else(|| DaemonError::Other(NO_WINDOW.to_string()))?;
-        let (x, y, w, h) = x11::window_rect(conn, window, self.root)?;
-        let capture = overlay::capture_root(conn, self.root)?;
+        let Region { x, y, w, h } = self.desktop.focused_window()?.ok_or_else(|| DaemonError::Other(NO_WINDOW.to_string()))?;
+        let capture = self.desktop.capture()?;
         let (x0, y0) = (x.max(0), y.max(0));
         let (x1, y1) = ((x + w as i32).min(capture.width as i32), (y + h as i32).min(capture.height as i32));
         if x1 <= x0 || y1 <= y0 {
             return Err(DaemonError::Other(NO_WINDOW.to_string()));
         }
-        let pointer = x11::pointer(conn, self.root)?;
+        let pointer = self.desktop.pointer()?;
         Ok((capture, Region { x: x0, y: y0, w: (x1 - x0) as u32, h: (y1 - y0) as u32 }, pointer))
     }
 
@@ -562,54 +494,16 @@ impl Daemon {
                 std::thread::spawn(move || {
                     let result = read_region(&capture, region, click, &cfg);
                     if tx.send(Msg::Recognized(id, result)).is_ok() {
-                        waker.wake();
+                        waker();
                     }
                 });
             }
         }
     }
 
-    fn overlay_event(&mut self, ev: &Event) -> bool {
-        let Some(s) = self.ocr.as_mut() else { return false };
-        let id = s.overlay.id;
-        match ev {
-            Event::ButtonPress(b) if b.event == id => {
-                match b.detail {
-                    1 => s.press = Some((b.root_x, b.root_y)),
-                    3 => self.cancel_ocr(CANCELLED),
-                    _ => {}
-                }
-                true
-            }
-            Event::MotionNotify(m) if m.event == id => {
-                if s.press.is_some() {
-                    s.drag_to = Some((m.root_x, m.root_y));
-                }
-                true
-            }
-            Event::ButtonRelease(b) if b.event == id => {
-                if b.detail == 1 && s.press.is_some() {
-                    self.finish_ocr((b.root_x, b.root_y));
-                }
-                true
-            }
-            Event::KeyPress(k) if k.event == id => {
-                if self.keymap.keysym(k.detail, false, 0) == x11::XK_ESCAPE {
-                    self.cancel_ocr(CANCELLED);
-                }
-                true
-            }
-            Event::KeyRelease(_) | Event::EnterNotify(_) | Event::LeaveNotify(_) => true,
-            _ => false,
-        }
-    }
-
     fn read_selection_text(&mut self) -> Result<Option<String>, DaemonError> {
-        let mut events = Vec::new();
-        let text = x11::read_text(self.conn.as_ref(), self.control, &self.atoms, SELECTION_TIMEOUT, MAX_INPUT_BYTES, &mut events);
-        self.pending.extend(events);
-        let text = text?.filter(|t| !t.trim().is_empty());
-        Ok(text.or_else(|| self.clipboard.text().map(str::to_string)))
+        let text = self.desktop.selection()?.filter(|t| !t.trim().is_empty());
+        Ok(text.or_else(|| self.desktop.copied().map(str::to_string)))
     }
 
     fn run(&mut self, effects: Vec<Effect>) {
@@ -628,7 +522,7 @@ impl Daemon {
                     && let Some(t) = route::saved(store, &text, source.as_deref(), target.as_deref(), &self.settings.config.languages)
                 {
                     if self.tx.send(Msg::Translated(id, Box::new(Ok(t)))).is_ok() {
-                        self.waker.wake();
+                        (self.waker)();
                     }
                     return Ok(());
                 }
@@ -645,7 +539,7 @@ impl Daemon {
                         e.summary()
                     });
                     if tx.send(Msg::Translated(id, Box::new(result))).is_ok() {
-                        waker.wake();
+                        waker();
                     }
                 });
             }
@@ -672,7 +566,7 @@ impl Daemon {
                     self.run(effects);
                 }
             }
-            Effect::Copy(text) => self.clipboard.take(self.conn.as_ref(), self.control, &self.atoms, text)?,
+            Effect::Copy(text) => self.desktop.copy(text)?,
             Effect::Speak { text, lang } => {
                 if self.settings.speaker.is_playing() {
                     self.settings.speaker.stop();
@@ -688,8 +582,7 @@ impl Daemon {
             }
             Effect::Close => {
                 self.peek = false;
-                self.window.hide(self.conn.as_ref())?;
-                x11::ungrab_keyboard(self.conn.as_ref())?;
+                self.desktop.hide()?;
                 self.frame = None;
                 self.motion.reset();
                 self.set_raw_motion(false);
@@ -727,7 +620,7 @@ impl Daemon {
                 };
                 let report = crate::anki::send_starred(&config, row);
                 if tx.send(Msg::Anki(popup, row, report)).is_ok() {
-                    waker.wake();
+                    waker();
                 }
             }
         });
@@ -740,10 +633,10 @@ impl Daemon {
         let max_h = (self.monitor.h as f32 * cfg.popup.max_height_ratio).max(120.0) as u32;
         let frame = self.renderer.render(popup, &self.settings.theme, &cfg.popup, &cfg.keys, max_h, self.rounded);
         let (w, h) = (frame.pixmap.width() as u16, frame.pixmap.height() as u16);
-        let (cx, cy, _, _) = self.window.rect();
+        let (cx, cy, _, _) = self.desktop.rect();
         let (x, y) = self.motion.target(popup.pinned, self.anchor, (cx, cy), (w, h), &self.monitor, GAP);
-        self.window.show(self.conn.as_ref(), x, y, w, h)?;
-        self.window.present(self.conn.as_ref(), &to_bgra(&frame.pixmap), w, h)?;
+        self.desktop.show(x, y, w, h)?;
+        self.desktop.present(to_bgra(&frame.pixmap), w, h)?;
         self.frame = Some(frame);
         self.set_raw_motion(true);
         Ok(())
@@ -753,17 +646,17 @@ impl Daemon {
         if self.raw_motion == on {
             return;
         }
-        match x11::set_raw_motion(self.conn.as_ref(), self.root, on) {
+        match self.desktop.follow_pointer(on) {
             Ok(()) => self.raw_motion = on,
             Err(e) => eprintln!("pock: warning: cannot follow the pointer: {e}"),
         }
     }
 
     fn track(&mut self) -> Result<(), DaemonError> {
-        if !self.window.is_visible() {
+        if !self.desktop.visible() {
             return Ok(());
         }
-        let pointer = x11::pointer(self.conn.as_ref(), self.root)?;
+        let pointer = self.desktop.pointer()?;
         self.track_to(pointer)
     }
 
@@ -776,9 +669,9 @@ impl Daemon {
         if self.motion.monitor(pinned, self.anchor, self.monitor, &self.monitors) != self.monitor {
             return self.redraw();
         }
-        let (x, y, w, h) = self.window.rect();
+        let (x, y, w, h) = self.desktop.rect();
         let (nx, ny) = self.motion.target(pinned, self.anchor, (x, y), (w, h), &self.monitor, GAP);
-        self.window.move_to(self.conn.as_ref(), nx, ny)?;
+        self.desktop.move_to(nx, ny)?;
         Ok(())
     }
 
@@ -800,20 +693,17 @@ impl Daemon {
         self.run(effects);
     }
 
-    fn key_press(&mut self, k: &KeyPressEvent) {
-        let mods = u16::from(k.state);
-        let shift = mods & (x11::MOD_SHIFT | x11::MOD_LOCK) != 0;
-        let sym = self.keymap.keysym(k.detail, shift, 0);
+    fn key_press(&mut self, sym: u32, text_sym: u32, mods: u16) {
         let (picking, editing) = self.controller.popup().map_or((false, false), |p| (p.picker.is_some(), p.edit.is_some()));
         if (picking || editing)
-            && let Some(chord) = x11::typing_chord(sym, mods)
+            && let Some(chord) = keys::typing_chord(sym, mods)
         {
             if let TypingKey::Input(input) = chord {
                 self.type_into(editing, input);
             }
             return;
         }
-        match x11::classify(sym, mods, self.settings.bindings.popup_chord(), self.settings.bindings.ocr_chord()) {
+        match keys::classify(sym, mods, self.settings.bindings.popup_chord(), self.settings.bindings.ocr_chord()) {
             KeyIntent::Popup => {
                 if let Err(e) = self.open(None, None) {
                     eprintln!("pock: {e}");
@@ -825,8 +715,7 @@ impl Daemon {
                 self.run(effects);
             }
             KeyIntent::Plain if picking || editing => {
-                let text_sym = self.keymap.keysym(k.detail, shift, x11::event_group(mods));
-                if let Some(input) = x11::typing_input(sym, text_sym) {
+                if let Some(input) = keys::typing_input(sym, text_sym) {
                     self.type_into(editing, input);
                 }
             }
@@ -838,67 +727,58 @@ impl Daemon {
         }
     }
 
-    fn handle_event(&mut self, ev: Event) -> Result<(), DaemonError> {
-        if self.overlay_event(&ev) {
-            return Ok(());
+    fn overlay_input(&mut self, input: Input) {
+        let Some(s) = self.ocr.as_mut() else { return };
+        match input {
+            Input::OverlayPress { root } => s.press = Some(root),
+            Input::OverlayMotion { root } if s.press.is_some() => s.drag_to = Some(root),
+            Input::OverlayRelease { root } if s.press.is_some() => self.finish_ocr(root),
+            Input::OverlayCancel => self.cancel_ocr(CANCELLED),
+            _ => {}
         }
-        match ev {
-            Event::SelectionRequest(r) => self.clipboard.handle_request(self.conn.as_ref(), &self.atoms, &r)?,
-            Event::SelectionClear(c) => self.clipboard.handle_clear(&c),
-            Event::MappingNotify(_) | Event::XkbNewKeyboardNotify(_) | Event::XkbMapNotify(_) => self.keymap = Keymap::load(self.conn.as_ref())?,
-            Event::Expose(e) if e.window == self.window.id && e.count == 0 => {
-                if let Some(f) = &self.frame {
-                    let (w, h) = (f.pixmap.width() as u16, f.pixmap.height() as u16);
-                    self.window.present(self.conn.as_ref(), &to_bgra(&f.pixmap), w, h)?;
-                }
-            }
-            Event::KeyPress(k) if self.window.is_visible() => self.key_press(&k),
-            Event::ButtonPress(b) if b.event == self.window.id && self.window.is_visible() => {
+    }
+
+    fn handle(&mut self, input: Input) -> Result<(), DaemonError> {
+        match input {
+            Input::OverlayPress { .. } | Input::OverlayMotion { .. } | Input::OverlayRelease { .. } | Input::OverlayCancel => self.overlay_input(input),
+            Input::Key { sym, text_sym, mods } if self.desktop.visible() => self.key_press(sym, text_sym, mods),
+            Input::PopupPress { button, at, root } if self.desktop.visible() => {
                 if self.peek {
                     self.take_keyboard()?;
                 }
-                match b.detail {
+                match button {
                     4 => self.act(Action::ScrollUp),
                     5 => self.act(Action::ScrollDown),
                     1 => {
-                        if let Some(action) = self.frame.as_ref().and_then(|f| hit(f, b.event_x as f32, b.event_y as f32)) {
+                        if let Some(action) = self.frame.as_ref().and_then(|f| hit(f, at.0, at.1)) {
                             self.act(action);
                         } else if let Some(pinned) = self.controller.popup().map(|p| p.pinned) {
-                            let (x, y, _, _) = self.window.rect();
-                            self.motion.press(pinned, (b.root_x, b.root_y), (x, y));
+                            let (x, y, _, _) = self.desktop.rect();
+                            self.motion.press(pinned, root, (x, y));
                         }
                     }
                     _ => {}
                 }
             }
-            Event::ButtonRelease(b) if b.event == self.window.id && b.detail == 1 => {
-                if self.motion.dragging() && self.window.is_visible() {
-                    self.track_to((b.root_x, b.root_y))?;
+            Input::PopupRelease { button: 1, root } => {
+                if self.motion.dragging() && self.desktop.visible() {
+                    self.track_to(root)?;
                 }
                 self.motion.release();
             }
-            Event::XinputRawMotion(_) if self.window.is_visible() => self.pointer_moved = true,
-            Event::XfixesSelectionNotify(n) if n.selection == self.atoms.PRIMARY && self.select_on => {
+            Input::PointerMoved if self.desktop.visible() => self.pointer_moved = true,
+            Input::SelectionChanged if self.select_on => {
                 self.debounce.at(Instant::now() + Duration::from_millis(self.settings.config.select.delay_ms));
             }
-            Event::XinputRawKeyPress(r) if self.peek && self.window.is_visible() => {
-                let sym = u8::try_from(r.detail).map_or(0, |code| self.keymap.keysym(code, false, 0));
-                if !x11::is_modifier(sym) {
+            Input::AnyKey { sym } if self.peek && self.desktop.visible() => {
+                if !keys::is_modifier(sym) {
                     let effects = self.controller.dismiss();
                     self.run(effects);
                 }
             }
-            Event::XinputRawButtonPress(r) if self.window.is_visible() && (1..=3).contains(&r.detail) => {
-                self.conn.get_input_focus()?.reply().map_err(X11Error::from)?;
-                while let Some(ev) = self.conn.poll_for_event()? {
-                    self.pending.push_back(ev);
-                }
-                let window = self.window.id;
-                let inside = self.pending.iter().any(|e| matches!(e, Event::ButtonPress(b) if b.event == window && u32::from(b.detail) == r.detail));
-                if !inside {
-                    let effects = self.controller.dismiss();
-                    self.run(effects);
-                }
+            Input::ClickOutside if self.desktop.visible() => {
+                let effects = self.controller.dismiss();
+                self.run(effects);
             }
             _ => {}
         }

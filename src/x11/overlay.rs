@@ -6,54 +6,14 @@ use x11rb::protocol::xproto::{
     WindowClass,
 };
 
+pub use crate::desktop::{Capture, Gesture, dim, gesture, subtract};
 use crate::ocr::Region;
 use crate::theme::Color;
 use crate::x11::X11Error;
 use crate::x11::window::put_image_bands;
 
-const DRAG_THRESHOLD: i16 = 4;
 const XC_CROSSHAIR: u16 = 34;
 const GRAB_ATTEMPTS: u32 = 200;
-
-pub struct Capture {
-    pub width: u32,
-    pub height: u32,
-    pub stride: usize,
-    pub data: Vec<u8>,
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Gesture {
-    Line((i16, i16)),
-    Box(Region),
-}
-
-pub fn gesture(press: (i16, i16), release: (i16, i16)) -> Gesture {
-    let (dx, dy) = ((release.0 - press.0).abs(), (release.1 - press.1).abs());
-    if dx < DRAG_THRESHOLD && dy < DRAG_THRESHOLD {
-        return Gesture::Line(release);
-    }
-    Gesture::Box(Region { x: press.0.min(release.0) as i32, y: press.1.min(release.1) as i32, w: dx as u32, h: dy as u32 })
-}
-
-pub fn dim(data: &mut [u8]) {
-    for px in data.as_chunks_mut::<4>().0 {
-        for c in &mut px[..3] {
-            *c = (*c as u16 * 3 / 4) as u8;
-        }
-    }
-}
-
-pub fn subtract(a: Region, b: Region) -> Vec<Region> {
-    let (ax1, ay1) = (a.x + a.w as i32, a.y + a.h as i32);
-    let (ix0, iy0) = (a.x.max(b.x), a.y.max(b.y));
-    let (ix1, iy1) = (ax1.min(b.x + b.w as i32), ay1.min(b.y + b.h as i32));
-    if ix1 <= ix0 || iy1 <= iy0 {
-        return vec![a];
-    }
-    let piece = |x0: i32, y0: i32, x1: i32, y1: i32| (x1 > x0 && y1 > y0).then(|| Region { x: x0, y: y0, w: (x1 - x0) as u32, h: (y1 - y0) as u32 });
-    [piece(a.x, a.y, ax1, iy0), piece(a.x, iy1, ax1, ay1), piece(a.x, iy0, ix0, iy1), piece(ix1, iy0, ax1, iy1)].into_iter().flatten().collect()
-}
 
 pub fn capture_root(conn: &impl Connection, root: Window) -> Result<Capture, X11Error> {
     let geo = conn.get_geometry(root)?.reply()?;
@@ -189,53 +149,5 @@ impl Overlay {
         let _ = conn.free_cursor(self.cursor);
         conn.flush()?;
         Ok(())
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn small_move_is_a_click() {
-        assert_eq!(gesture((10, 10), (13, 12)), Gesture::Line((13, 12)));
-        assert_eq!(gesture((10, 10), (10, 10)), Gesture::Line((10, 10)));
-    }
-
-    #[test]
-    fn drag_makes_a_box_in_any_direction() {
-        assert_eq!(gesture((10, 10), (30, 5)), Gesture::Box(Region { x: 10, y: 5, w: 20, h: 5 }));
-        assert_eq!(gesture((30, 30), (26, 30)), Gesture::Box(Region { x: 26, y: 30, w: 4, h: 0 }));
-        assert_eq!(gesture((30, 30), (30, 34)), Gesture::Box(Region { x: 30, y: 30, w: 0, h: 4 }));
-    }
-
-    fn area(rs: &[Region]) -> u32 {
-        rs.iter().map(|r| r.w * r.h).sum()
-    }
-
-    #[test]
-    fn subtract_leaves_only_the_uncovered_parts() {
-        let a = Region { x: 10, y: 10, w: 100, h: 50 };
-        assert!(subtract(a, a).is_empty());
-        assert!(subtract(a, Region { x: 0, y: 0, w: 200, h: 200 }).is_empty());
-        assert_eq!(subtract(a, Region { x: 500, y: 500, w: 5, h: 5 }), vec![a]);
-        let grown = subtract(a, Region { x: 10, y: 10, w: 120, h: 50 });
-        assert_eq!(grown, Vec::<Region>::new());
-        let shrunk = subtract(a, Region { x: 10, y: 10, w: 60, h: 30 });
-        assert_eq!(area(&shrunk), 100 * 50 - 60 * 30);
-        for r in &shrunk {
-            assert!(r.x >= 10 && r.y >= 10 && r.x + r.w as i32 <= 110 && r.y + r.h as i32 <= 60);
-            assert!(r.x >= 70 || r.y >= 40, "{r:?} overlaps the kept part");
-        }
-        let inner = subtract(a, Region { x: 40, y: 20, w: 20, h: 10 });
-        assert_eq!(area(&inner), 100 * 50 - 20 * 10);
-        assert_eq!(inner.len(), 4);
-    }
-
-    #[test]
-    fn dim_darkens_colour_bytes() {
-        let mut d = vec![200, 100, 0, 0, 255, 4, 8, 9];
-        dim(&mut d);
-        assert_eq!(d, vec![150, 75, 0, 0, 191, 3, 6, 9]);
     }
 }

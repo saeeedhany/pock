@@ -1,4 +1,4 @@
-use crate::x11::{Monitor, clamp, monitor_at, place};
+use crate::desktop::{Monitor, clamp, monitor_at, place};
 
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Drag {

@@ -1,21 +1,22 @@
 pub mod atoms;
 pub mod clipboard;
+pub mod desktop;
 pub mod display;
-pub mod keys;
+pub mod keymap;
 pub mod overlay;
 pub mod selection;
 pub mod window;
 
+pub use crate::desktop::{Monitor, clamp, monitor_at, place};
+pub use crate::keys::{
+    Bindings, KeyIntent, MOD_CONTROL, MOD_LOCK, MOD_SHIFT, TypingKey, XK_ESCAPE, classify, is_modifier, key_name_to_keysym, keysym_char, parse_chord,
+    typing_chord, typing_input,
+};
 pub use atoms::Atoms;
 pub use clipboard::Clipboard;
-pub use display::{
-    Monitor, buttons_held, clamp, compositor_running, focused_classes, monitor_at, monitors, place, pointer, resource_text, target_window, window_rect,
-    wm_class,
-};
-pub use keys::{
-    Bindings, KeyIntent, Keymap, MOD_CONTROL, MOD_LOCK, MOD_SHIFT, TypingKey, XK_ESCAPE, classify, event_group, is_modifier, key_name_to_keysym, keysym_char,
-    parse_chord, typing_chord, typing_input, use_xkb, watch_keymap,
-};
+pub use desktop::X11Desktop;
+pub use display::{buttons_held, compositor_running, focused_classes, monitors, pointer, resource_text, target_window, window_rect, wm_class};
+pub use keymap::{Keymap, event_group, use_xkb, watch_keymap};
 pub use selection::{Which, read_selection, read_text, watch_primary};
 pub use window::{PopupWindow, create_control_window, grab_keyboard, put_image_bands, select_raw_buttons, set_raw_motion, ungrab_keyboard};
 

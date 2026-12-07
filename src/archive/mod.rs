@@ -10,11 +10,11 @@ use iced::widget::{Space, button, column, container, operation, row, rule, scrol
 use iced::{Background, Border, Color, Element, Event, Font, Length, Padding, Point, Size, Subscription, Task, Theme, event, window};
 
 use crate::config::{self, Config};
+use crate::desktop::Monitor;
 use crate::history::{Entry, Query, Store};
 use crate::lang;
 use crate::model::Translation;
 use crate::theme::{self, Color as PockColor};
-use crate::x11::Monitor;
 use model::{Archive, Effect, Key, LIMIT};
 use review::{ReviewEffect, SESSION_LIMIT, Session};
 

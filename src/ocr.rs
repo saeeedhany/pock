@@ -4,7 +4,7 @@ use std::time::{Duration, Instant};
 
 use tiny_skia::{FilterQuality, Pixmap, PixmapPaint, Transform};
 
-use crate::x11::{Monitor, monitor_at};
+use crate::desktop::{Monitor, monitor_at};
 
 pub const LINE_PSM: u8 = 11;
 pub const BLOCK_PSM: u8 = 6;
