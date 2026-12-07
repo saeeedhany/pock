@@ -284,7 +284,7 @@ impl Desktop for X11Desktop {
         Ok(x11::set_raw_motion(self.conn.as_ref(), self.root, on)?)
     }
 
-    fn capture(&self) -> Result<Capture, DesktopError> {
+    fn capture(&mut self) -> Result<Capture, DesktopError> {
         Ok(overlay::capture_root(self.conn.as_ref(), self.root)?)
     }
 

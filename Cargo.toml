@@ -38,7 +38,7 @@ wayland-client = "0.31"
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
 xkbcommon = { version = "0.8", default-features = false, features = ["wayland"] }
-rustix = { version = "1", features = ["event"] }
+rustix = { version = "1", features = ["event", "fs"] }
 
 [dev-dependencies]
 x11rb = { version = "0.14", features = ["randr", "xfixes", "xinput", "xkb", "xtest"] }

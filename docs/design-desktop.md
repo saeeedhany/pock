@@ -32,8 +32,9 @@ The `pock::x11` module keeps its public paths through re-exports, so the X11 tes
 5. Dragging: sway measures pointer positions during a drag from where the surface was when the button went down, Hyprland from where it is now. pock follows each.
 6. The selection and clipboard go through wlr data control: the primary selection first, then the clipboard, with the same time and size limits. A new primary selection is reported as `SelectionChanged`.
 7. The focused app and its window come from sway or Hyprland IPC.
+8. Screen reading: each output is copied through wlr screencopy and laid into one image in global logical coordinates, shrunk to logical size on scaled outputs, so OCR regions mean the same thing as on X11. The overlay is a layer surface per output with exclusive keyboard, showing the dimmed copy with the dragged box bright and outlined, and a crosshair through the cursor shape protocol. `pock window` reads the rectangle sway or Hyprland reports for the focused window.
 
-Not there yet: following the pointer (Wayland has no global motion), dismissing a select popup with any key, and screen reading (`pock ocr`, `pock window`), which needs screencopy and an overlay. The archive window still runs through XWayland.
+Not there yet: following the pointer (Wayland has no global motion), dismissing a select popup with any key, and rotated outputs when reading the screen. The archive window still runs through XWayland.
 
 ## Tests
 
@@ -41,4 +42,4 @@ Not there yet: following the pointer (Wayland has no global motion), dismissing 
 
 ## Next
 
-Screen reading on Wayland through screencopy and an overlay layer, select mode polish, the archive window under Wayland, then a release.
+Select mode polish, the archive window under Wayland, then a release.

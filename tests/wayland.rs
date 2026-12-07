@@ -8,8 +8,9 @@ use std::time::{Duration, Instant};
 
 use common::*;
 use wayland_client::globals::{GlobalListContents, registry_queue_init};
-use wayland_client::protocol::{wl_buffer, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool};
+use wayland_client::protocol::{wl_buffer, wl_compositor, wl_keyboard, wl_output, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface};
 use wayland_client::{Connection, Dispatch, QueueHandle, delegate_noop, event_created_child};
+use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_manager_v1::ZwpVirtualKeyboardManagerV1;
 use wayland_protocols_misc::zwp_virtual_keyboard_v1::client::zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1;
 use wayland_protocols_wlr::data_control::v1::client::zwlr_data_control_device_v1::{self, ZwlrDataControlDeviceV1};
@@ -25,7 +26,7 @@ use xkbcommon::xkb;
 const RUN: &str = "tests/sway-run.sh cargo test --test wayland -- --ignored --test-threads=1";
 const WIDTH: u32 = 1280;
 const HEIGHT: u32 = 1024;
-const BG: [u8; 3] = [0, 0, 0];
+static BG: Mutex<[u8; 3]> = Mutex::new([0, 0, 0]);
 const BTN_LEFT: u32 = 0x110;
 const BTN_RIGHT: u32 = 0x111;
 const KEYMAP_XKB_V1: u32 = 1;
@@ -36,6 +37,8 @@ struct Shared {
     done: Option<bool>,
     clipboard: Option<ZwlrDataControlOfferV1>,
     serving: String,
+    configured: bool,
+    toplevel_size: (i32, i32),
 }
 
 struct Client {
@@ -53,6 +56,8 @@ struct Seat {
     keyboard: ZwpVirtualKeyboardV1,
     data: ZwlrDataControlManagerV1,
     device: ZwlrDataControlDeviceV1,
+    compositor: wl_compositor::WlCompositor,
+    wm: xdg_wm_base::XdgWmBase,
     keymap: Mutex<(String, u32)>,
     _keymap_file: Mutex<Option<std::fs::File>>,
     time: Mutex<u32>,
@@ -77,6 +82,8 @@ fn seat() -> &'static Seat {
         let pointer = vp.create_virtual_pointer(Some(&wl_seat), &qh, ());
         let keyboard = vk.create_virtual_keyboard(&wl_seat, &qh, ());
         let device = data.get_data_device(&wl_seat, &qh, ());
+        let compositor: wl_compositor::WlCompositor = globals.bind(&qh, 1..=4, ()).unwrap();
+        let wm: xdg_wm_base::XdgWmBase = globals.bind(&qh, 1..=2, ()).unwrap();
         let seat = Seat {
             conn: conn.clone(),
             qh,
@@ -88,6 +95,8 @@ fn seat() -> &'static Seat {
             keyboard,
             data,
             device,
+            compositor,
+            wm,
             keymap: Mutex::new(("us".to_string(), 0)),
             _keymap_file: Mutex::new(None),
             time: Mutex::new(1),
@@ -285,10 +294,11 @@ fn pixel(img: &[u8], x: u32, y: u32) -> [u8; 3] {
 }
 
 fn popup_box(img: &[u8]) -> Option<(u32, u32, u32, u32)> {
+    let bg = *BG.lock().unwrap();
     let (mut x0, mut y0, mut x1, mut y1) = (u32::MAX, u32::MAX, 0, 0);
     for y in 0..HEIGHT {
         for x in 0..WIDTH {
-            if pixel(img, x, y) != BG {
+            if pixel(img, x, y) != bg {
                 (x0, y0, x1, y1) = (x0.min(x), y0.min(y), x1.max(x), y1.max(y));
             }
         }
@@ -339,6 +349,7 @@ fn start() -> Daemon {
     s.layout("us", 0);
     s.move_to(5, 5);
     let d = Daemon::start();
+    *BG.lock().unwrap() = pixel(&s.capture(), WIDTH - 1, HEIGHT - 1);
     assert!(gone(), "screen should be empty before the test, found {:?}", dump());
     d
 }
@@ -386,6 +397,32 @@ impl Dispatch<ZwlrDataControlSourceV1, ()> for Client {
     }
 }
 
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for Client {
+    fn event(_: &mut Self, wm: &xdg_wm_base::XdgWmBase, event: xdg_wm_base::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            wm.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<xdg_surface::XdgSurface, ()> for Client {
+    fn event(state: &mut Self, surface: &xdg_surface::XdgSurface, event: xdg_surface::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            surface.ack_configure(serial);
+            state.shared.lock().unwrap().configured = true;
+        }
+    }
+}
+
+delegate_noop!(Client: ignore wl_surface::WlSurface);
+impl Dispatch<xdg_toplevel::XdgToplevel, ()> for Client {
+    fn event(state: &mut Self, _: &xdg_toplevel::XdgToplevel, event: xdg_toplevel::Event, _: &(), _: &Connection, _: &QueueHandle<Self>) {
+        if let xdg_toplevel::Event::Configure { width, height, .. } = event {
+            state.shared.lock().unwrap().toplevel_size = (width, height);
+        }
+    }
+}
+delegate_noop!(Client: wl_compositor::WlCompositor);
 delegate_noop!(Client: ignore wl_seat::WlSeat);
 delegate_noop!(Client: ignore wl_output::WlOutput);
 delegate_noop!(Client: ignore wl_shm::WlShm);
@@ -558,4 +595,221 @@ fn click_outside_closes() {
     assert!(settle().is_some());
     s.click(1100, 900, BTN_LEFT);
     assert!(gone(), "a click elsewhere should close the popup");
+}
+
+struct TextWindow {
+    surface: wl_surface::WlSurface,
+    xdg: xdg_surface::XdgSurface,
+    toplevel: xdg_toplevel::XdgToplevel,
+    centre: (u32, u32),
+    far: (u32, u32),
+}
+
+impl Drop for TextWindow {
+    fn drop(&mut self) {
+        self.toplevel.destroy();
+        self.xdg.destroy();
+        self.surface.destroy();
+        seat().flush();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
+
+fn draw_text(text: &str, w: i32, h: i32) -> (Vec<u8>, i32) {
+    use cosmic_text::{Attrs, Buffer, Color as TextColor, FontSystem, Metrics, Shaping, SwashCache};
+    let px = 28.0f32;
+    let mut fonts = FontSystem::new();
+    let mut cache = SwashCache::new();
+    let mut buffer = Buffer::new(&mut fonts, Metrics::new(px, px * 1.4));
+    buffer.set_size(None, None);
+    buffer.set_text(text, &Attrs::new(), Shaping::Advanced, None);
+    buffer.shape_until_scroll(&mut fonts, false);
+    let tw = buffer.layout_runs().map(|r| r.line_w).fold(0.0, f32::max).ceil() as i32;
+    let (w, h) = (w.max(tw + 40), h.max((px * 1.4) as i32 + 40));
+    let mut data = vec![255u8; (w * h * 4) as usize];
+    buffer.draw(&mut fonts, &mut cache, TextColor::rgb(0, 0, 0), |x, y, gw, gh, c| {
+        for dy in 0..gh as i32 {
+            for dx in 0..gw as i32 {
+                let (px, py) = (x + dx + 20, y + dy + 20);
+                if px < 0 || py < 0 || px >= w || py >= h {
+                    continue;
+                }
+                let i = (py * w + px) as usize * 4;
+                let a = c.a() as u32;
+                for k in 0..3 {
+                    data[i + k] = ((data[i + k] as u32 * (255 - a)) / 255) as u8;
+                }
+            }
+        }
+    });
+    (data, tw)
+}
+
+fn attach(surface: &wl_surface::WlSurface, data: &[u8], w: i32, h: i32) {
+    let s = seat();
+    let mut file = tempfile::tempfile().unwrap();
+    file.write_all(data).unwrap();
+    let pool = s.shm.create_pool(file.as_fd(), data.len() as i32, &s.qh, ());
+    let wl_buffer = pool.create_buffer(0, w, h, w * 4, wl_shm::Format::Xrgb8888, &s.qh, ());
+    surface.attach(Some(&wl_buffer), 0, 0);
+    surface.damage_buffer(0, 0, w, h);
+    surface.commit();
+    pool.destroy();
+    s.flush();
+}
+
+fn show_text(text: &str) -> TextWindow {
+    let s = seat();
+    {
+        let mut sh = s.shared.lock().unwrap();
+        sh.configured = false;
+        sh.toplevel_size = (0, 0);
+    }
+    let surface = s.compositor.create_surface(&s.qh, ());
+    let xdg = s.wm.get_xdg_surface(&surface, &s.qh, ());
+    let toplevel = xdg.get_toplevel(&s.qh, ());
+    toplevel.set_title("text".to_string());
+    surface.commit();
+    s.flush();
+    assert!(wait_until(2000, || s.shared.lock().unwrap().configured), "text window was not configured");
+    let (data, tw) = draw_text(text, 0, 0);
+    let small = (tw + 40, (data.len() / 4) as i32 / (tw + 40));
+    attach(&surface, &data, small.0, small.1);
+    if wait_until(2000, || s.shared.lock().unwrap().toplevel_size.0 > 0) {
+        let (w, h) = s.shared.lock().unwrap().toplevel_size;
+        let (data, _) = draw_text(text, w, h);
+        attach(&surface, &data, w.max(small.0), h.max(small.1));
+    }
+    assert!(wait_until(2000, || pixel(&s.capture(), 5, 5) == [255, 255, 255]), "text window did not show");
+    let px = 28.0f32;
+    let centre = (20 + tw as u32 / 2, 20 + (px * 0.7) as u32);
+    TextWindow { surface, xdg, toplevel, centre, far: (tw as u32 + 50, (px * 1.4) as u32 + 50) }
+}
+
+fn overlay_up() -> bool {
+    wait_until(3000, || pixel(&seat().capture(), 5, 5) == [191, 191, 191])
+}
+
+fn spawn_ocr(d: &Daemon, print: bool) -> std::process::Child {
+    let mut cmd = env_cmd(d.dir.path(), &bin());
+    cmd.arg("ocr");
+    if print {
+        cmd.arg("--print");
+    }
+    let child = cmd.stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::piped()).spawn().unwrap();
+    assert!(overlay_up(), "overlay did not appear");
+    child
+}
+
+fn finish(child: std::process::Child) -> (bool, String, String) {
+    let out = child.wait_with_output().unwrap();
+    (out.status.success(), String::from_utf8_lossy(&out.stdout).into_owned(), String::from_utf8_lossy(&out.stderr).into_owned())
+}
+
+fn overlay_gone() -> bool {
+    wait_until(2000, || pixel(&seat().capture(), 5, 5) == [255, 255, 255])
+}
+
+#[test]
+#[ignore]
+fn ocr_print_reads_clicked_line() {
+    let d = start();
+    let text = show_text("Good morning");
+    let child = spawn_ocr(&d, true);
+    seat().click(text.centre.0, text.centre.1, BTN_LEFT);
+    let (ok, out, err) = finish(child);
+    assert!(ok, "{err}");
+    assert_eq!(out, "Good morning\n");
+    assert!(overlay_gone());
+}
+
+#[test]
+#[ignore]
+fn ocr_box_reads_dragged_region() {
+    let d = start();
+    let text = show_text("Good morning");
+    let child = spawn_ocr(&d, true);
+    let s = seat();
+    s.move_to(8, 8);
+    s.button(BTN_LEFT, true);
+    s.move_to(120, 30);
+    s.move_to(text.far.0, text.far.1);
+    s.button(BTN_LEFT, false);
+    let (ok, out, err) = finish(child);
+    assert!(ok, "{err}");
+    assert!(out.contains("Good morning"), "{out}");
+}
+
+#[test]
+#[ignore]
+fn ocr_box_is_drawn_while_dragging() {
+    let d = start();
+    let _text = show_text("Good morning");
+    let child = spawn_ocr(&d, true);
+    let s = seat();
+    s.move_to(300, 300);
+    s.button(BTN_LEFT, true);
+    s.move_to(400, 380);
+    assert!(wait_until(2000, || pixel(&s.capture(), 350, 340) == [255, 255, 255]), "inside the box should show the screen undimmed");
+    let img = s.capture();
+    assert_eq!(pixel(&img, 290, 340), [191, 191, 191], "outside the box stays dimmed");
+    let edge = pixel(&img, 300, 340);
+    assert!(edge != [255, 255, 255] && edge != [191, 191, 191], "the box edge should be drawn in the accent, got {edge:?}");
+    s.key("Escape");
+    let (ok, _, _) = finish(child);
+    assert!(!ok);
+    s.button(BTN_LEFT, false);
+}
+
+#[test]
+#[ignore]
+fn ocr_escape_cancels() {
+    let d = start();
+    let _text = show_text("Good morning");
+    let child = spawn_ocr(&d, true);
+    seat().key("Escape");
+    let (ok, out, err) = finish(child);
+    assert!(!ok);
+    assert_eq!(out, "");
+    assert_eq!(err.trim(), "pock: cancelled");
+    assert!(overlay_gone());
+}
+
+#[test]
+#[ignore]
+fn ocr_right_click_cancels() {
+    let d = start();
+    let _text = show_text("Good morning");
+    let child = spawn_ocr(&d, true);
+    seat().click(600, 600, BTN_RIGHT);
+    let (ok, _, err) = finish(child);
+    assert!(!ok);
+    assert_eq!(err.trim(), "pock: cancelled");
+    assert!(overlay_gone());
+}
+
+#[test]
+#[ignore]
+fn ocr_popup_translates_and_records_ocr_origin() {
+    let d = start();
+    let text = show_text("Good morning");
+    let child = spawn_ocr(&d, false);
+    let (ok, _, err) = finish(child);
+    assert!(ok, "{err}");
+    seat().click(text.centre.0, text.centre.1, BTN_LEFT);
+    let json = || String::from_utf8(d.run(&["history", "--json"]).stdout).unwrap();
+    assert!(wait_until(8000, || json().contains("Good morning")), "{}", json());
+    let h = json();
+    assert!(h.contains("\"origin\":\"ocr\"") && has_arabic(&h), "{h}");
+    seat().key("Escape");
+}
+
+#[test]
+#[ignore]
+fn window_reads_the_focused_window() {
+    let d = start();
+    let _text = show_text("Good morning");
+    let out = d.run(&["window", "--print"]);
+    assert!(out.status.success(), "{}", String::from_utf8_lossy(&out.stderr));
+    assert!(String::from_utf8_lossy(&out.stdout).contains("Good morning"), "{}", String::from_utf8_lossy(&out.stdout));
 }

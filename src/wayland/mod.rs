@@ -1,3 +1,4 @@
+pub mod capture;
 mod ipc;
 pub mod keyboard;
 
@@ -29,9 +30,12 @@ use wayland_protocols_wlr::data_control::v1::client::zwlr_data_control_device_v1
 use wayland_protocols_wlr::data_control::v1::client::zwlr_data_control_manager_v1::ZwlrDataControlManagerV1;
 use wayland_protocols_wlr::data_control::v1::client::zwlr_data_control_offer_v1::{self, ZwlrDataControlOfferV1};
 use wayland_protocols_wlr::data_control::v1::client::zwlr_data_control_source_v1::{self, ZwlrDataControlSourceV1};
+use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_frame_v1::{self, ZwlrScreencopyFrameV1};
+use wayland_protocols_wlr::screencopy::v1::client::zwlr_screencopy_manager_v1::ZwlrScreencopyManagerV1;
 
 use crate::app::MAX_INPUT_BYTES;
 use crate::desktop::{Capture, Desktop, DesktopError, Input, Monitor, Waker};
+use crate::keys::XK_ESCAPE;
 use crate::ocr::Region;
 use crate::theme::Color;
 use ipc::Compositor;
@@ -64,12 +68,33 @@ struct PopupSurface {
     buffer: Option<Buffer>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Kind {
+    Probe,
+    Catcher,
+    Overlay,
+}
+
 struct Cover {
     layer: LayerSurface,
     origin: (i32, i32),
     size: Option<(u32, u32)>,
     buffer: Option<Buffer>,
-    catcher: bool,
+    kind: Kind,
+}
+
+struct Shade {
+    capture: Capture,
+    dimmed: Vec<u8>,
+    accent: Color,
+    shown: Option<Region>,
+}
+
+#[derive(Default)]
+struct FrameData {
+    info: Mutex<Option<(wl_shm::Format, u32, u32, u32)>>,
+    flags: Mutex<u32>,
+    done: Mutex<Option<bool>>,
 }
 
 pub struct State {
@@ -91,6 +116,9 @@ pub struct State {
     inputs: VecDeque<Input>,
     popup: Option<PopupSurface>,
     covers: Vec<Cover>,
+    shade: Option<Shade>,
+    screencopy: Option<ZwlrScreencopyManagerV1>,
+    overlay_from: Option<(i32, i32)>,
     probe_hit: Option<(i16, i16)>,
     rect: (i16, i16, u16, u16),
     visible: bool,
@@ -114,6 +142,14 @@ impl State {
         self.is_popup(s).then_some((*x, *y))
     }
 
+    fn overlay_root(&self) -> Option<(i16, i16)> {
+        self.shade.as_ref()?;
+        let (s, x, y) = self.on.as_ref()?;
+        let origin = self.overlay_from.or_else(|| self.cover_of(s).filter(|c| c.kind == Kind::Overlay).map(|c| c.origin))?;
+        let at = |o: i32, d: f64| (o as f64 + d).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
+        Some((at(origin.0, *x), at(origin.1, *y)))
+    }
+
     fn root(&self, x: f64, y: f64) -> (i16, i16) {
         let r = |base: i16, d: f64| (base as f64 + d).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
         let (bx, by) = self.drag_from.filter(|_| self.fixed_drag).unwrap_or((self.rect.0, self.rect.1));
@@ -128,9 +164,19 @@ impl State {
         }
     }
 
+    fn cover_of(&self, surface: &wl_surface::WlSurface) -> Option<&Cover> {
+        self.covers.iter().find(|c| c.layer.wl_surface() == surface)
+    }
+
     fn key(&mut self, key: u32) {
         if let Some(xkb) = &self.xkb {
             let p = xkb.press(key);
+            if self.shade.is_some() {
+                if p.sym == XK_ESCAPE {
+                    self.inputs.push_back(Input::OverlayCancel);
+                }
+                return;
+            }
             self.inputs.push_back(Input::Key { sym: p.sym, text_sym: p.text_sym, mods: p.mods });
         }
     }
@@ -191,6 +237,9 @@ impl WaylandDesktop {
             inputs: VecDeque::new(),
             popup: None,
             covers: Vec::new(),
+            shade: None,
+            screencopy: globals.bind(&qh, 1..=2, Ignore).ok(),
+            overlay_from: None,
             probe_hit: None,
             rect: (0, 0, 1, 1),
             visible: false,
@@ -276,21 +325,26 @@ impl WaylandDesktop {
         monitors.iter().find(|(_, m)| inside(m)).or(monitors.first()).cloned()
     }
 
-    fn cover(&mut self, layer: Layer, catcher: bool) -> Result<bool, DesktopError> {
+    fn cover(&mut self, layer: Layer, kind: Kind) -> Result<bool, DesktopError> {
         let start = self.state.covers.len();
         for (output, m) in self.state.monitors() {
             let surface = self.state.compositor.create_surface(&self.qh);
             let l = self.state.layer_shell.create_layer_surface(&self.qh, surface, layer, Some(NAMESPACE), Some(&output));
             l.set_anchor(Anchor::TOP | Anchor::BOTTOM | Anchor::LEFT | Anchor::RIGHT);
             l.set_exclusive_zone(-1);
-            l.set_keyboard_interactivity(KeyboardInteractivity::None);
+            let keyboard =
+                if kind == Kind::Overlay && self.state.covers.len() == start { KeyboardInteractivity::Exclusive } else { KeyboardInteractivity::None };
+            l.set_keyboard_interactivity(keyboard);
             l.set_size(0, 0);
             l.commit();
-            self.state.covers.push(Cover { layer: l, origin: (m.x as i32, m.y as i32), size: None, buffer: None, catcher });
+            self.state.covers.push(Cover { layer: l, origin: (m.x as i32, m.y as i32), size: None, buffer: None, kind });
         }
         if !self.pump_until(CONFIGURE_TIMEOUT, move |s| s.covers.iter().skip(start).all(|c| c.size.is_some()))? {
             self.state.covers.truncate(start);
             return Ok(false);
+        }
+        if kind == Kind::Overlay {
+            return self.paint_overlay().map(|()| true);
         }
         let viewporter = self.state.viewporter.clone();
         for i in start..self.state.covers.len() {
@@ -311,21 +365,76 @@ impl WaylandDesktop {
         Ok(true)
     }
 
-    fn uncover(&mut self, catcher: bool) {
-        self.state.covers.retain(|c| c.catcher != catcher);
+    fn uncover(&mut self, kind: Kind) {
+        self.state.covers.retain(|c| c.kind != kind);
         let _ = self.conn.flush();
+    }
+
+    fn paint_overlay(&mut self) -> Result<(), DesktopError> {
+        let Some(shade) = &self.state.shade else { return Ok(()) };
+        for c in self.state.covers.iter_mut().filter(|c| c.kind == Kind::Overlay) {
+            let Some((w, h)) = c.size.filter(|(w, h)| *w > 0 && *h > 0) else { continue };
+            let image = capture::overlay_image(&shade.capture, &shade.dimmed, c.origin, (w, h), shade.shown, shade.accent);
+            let (buffer, canvas) = self.state.pool.create_buffer(w as i32, h as i32, w as i32 * 4, wl_shm::Format::Argb8888).map_err(fail)?;
+            canvas[..image.len()].copy_from_slice(&image);
+            let surface = c.layer.wl_surface();
+            buffer.attach_to(surface).map_err(fail)?;
+            surface.damage_buffer(0, 0, w as i32, h as i32);
+            surface.commit();
+            c.buffer = Some(buffer);
+        }
+        self.conn.flush().map_err(fail)
+    }
+
+    fn shoot(&mut self, output: &wl_output::WlOutput) -> Result<(capture::Shot, Vec<u8>), DesktopError> {
+        let manager = self.state.screencopy.clone().ok_or_else(|| DesktopError("the compositor cannot share the screen (no wlr screencopy)".to_string()))?;
+        let frame = manager.capture_output(0, output, &self.qh, FrameData::default());
+        let data = |f: &ZwlrScreencopyFrameV1| {
+            f.data::<FrameData>().map(|d| (*d.info.lock().unwrap_or_else(|e| e.into_inner()), *d.done.lock().unwrap_or_else(|e| e.into_inner())))
+        };
+        let f = frame.clone();
+        let got = self.pump_until(CONFIGURE_TIMEOUT, move |_| data(&f).is_some_and(|(info, done)| info.is_some() || done.is_some()))?;
+        let Some((Some((format, width, height, stride)), None)) = data(&frame).filter(|_| got) else {
+            frame.destroy();
+            return Err(DesktopError("the compositor would not share the screen".to_string()));
+        };
+        let size = stride as usize * height as usize;
+        let fd = rustix::fs::memfd_create("pock-shot", rustix::fs::MemfdFlags::CLOEXEC).map_err(fail)?;
+        let file = std::fs::File::from(fd);
+        file.set_len(size as u64).map_err(fail)?;
+        let pool = self.state.shm.wl_shm().create_pool(file.as_fd(), size as i32, &self.qh, Ignore);
+        let buffer = pool.create_buffer(0, width as i32, height as i32, stride as i32, format, &self.qh, Ignore);
+        frame.copy(&buffer);
+        let f = frame.clone();
+        let finished = self.pump_until(CONFIGURE_TIMEOUT, move |_| data(&f).is_some_and(|(_, done)| done.is_some()));
+        let ok = matches!(data(&frame), Some((_, Some(true))));
+        let flags = frame.data::<FrameData>().map_or(0, |d| *d.flags.lock().unwrap_or_else(|e| e.into_inner()));
+        buffer.destroy();
+        pool.destroy();
+        frame.destroy();
+        finished?;
+        if !ok {
+            return Err(DesktopError("the compositor could not copy the screen".to_string()));
+        }
+        let mut bytes = vec![0u8; size];
+        std::os::unix::fs::FileExt::read_exact_at(&file, &mut bytes, 0).map_err(fail)?;
+        let rgb_order = matches!(format, wl_shm::Format::Xbgr8888 | wl_shm::Format::Abgr8888);
+        if !rgb_order && !matches!(format, wl_shm::Format::Xrgb8888 | wl_shm::Format::Argb8888) {
+            return Err(DesktopError(format!("cannot read a screen in {format:?}")));
+        }
+        Ok((capture::Shot { width, height, stride, rgb_order, y_invert: flags & 1 != 0 }, bytes))
     }
 
     fn probe(&mut self) -> Result<Option<(i16, i16)>, DesktopError> {
         self.state.probe_hit = None;
-        let covered = self.cover(Layer::Overlay, false);
+        let covered = self.cover(Layer::Overlay, Kind::Probe);
         if matches!(covered, Ok(true)) {
             if self.queue.roundtrip(&mut self.state).is_ok() && self.state.probe_hit.is_none() {
                 self.ipc.nudge();
             }
             let _ = self.pump_until(PROBE_TIMEOUT, |s| s.probe_hit.is_some());
         }
-        self.uncover(false);
+        self.uncover(Kind::Probe);
         covered?;
         Ok(self.state.probe_hit.take())
     }
@@ -559,7 +668,7 @@ impl Desktop for WaylandDesktop {
     }
 
     fn hide(&mut self) -> Result<(), DesktopError> {
-        self.uncover(true);
+        self.uncover(Kind::Catcher);
         self.state.popup = None;
         self.state.visible = false;
         self.state.dragging = false;
@@ -585,7 +694,7 @@ impl Desktop for WaylandDesktop {
             p.keyboard = true;
             self.conn.flush().map_err(fail)?;
         }
-        if !self.state.covers.iter().any(|c| c.catcher) && !self.cover(Layer::Top, true)? {
+        if !self.state.covers.iter().any(|c| c.kind == Kind::Catcher) && !self.cover(Layer::Top, Kind::Catcher)? {
             eprintln!("pock: warning: clicks outside the popup will not close it");
         }
         Ok(true)
@@ -595,19 +704,44 @@ impl Desktop for WaylandDesktop {
         Ok(())
     }
 
-    fn capture(&self) -> Result<Capture, DesktopError> {
-        Err(not_yet("reading the screen"))
+    fn capture(&mut self) -> Result<Capture, DesktopError> {
+        let monitors = self.state.monitors();
+        let mut canvas = capture::canvas(&monitors.iter().map(|(_, m)| *m).collect::<Vec<_>>());
+        for (output, m) in monitors {
+            let (shot, bytes) = self.shoot(&output)?;
+            capture::blit(&mut canvas, &m, &shot, &bytes);
+        }
+        Ok(canvas)
     }
 
-    fn open_overlay(&mut self, _capture: &Capture, _accent: Color) -> Result<(), DesktopError> {
-        Err(not_yet("reading the screen"))
+    fn open_overlay(&mut self, capture: &Capture, accent: Color) -> Result<(), DesktopError> {
+        let mut dimmed = capture.data.clone();
+        crate::desktop::dim(&mut dimmed);
+        self.state.shade = Some(Shade { capture: Capture { data: capture.data.clone(), ..*capture }, dimmed, accent, shown: None });
+        self.state.overlay_from = None;
+        match self.cover(Layer::Overlay, Kind::Overlay) {
+            Ok(true) => Ok(()),
+            other => {
+                self.close_overlay()?;
+                other?;
+                Err(DesktopError("the compositor did not show the screen overlay".to_string()))
+            }
+        }
     }
 
-    fn overlay_box(&mut self, _region: Option<Region>) -> Result<(), DesktopError> {
-        Ok(())
+    fn overlay_box(&mut self, region: Option<Region>) -> Result<(), DesktopError> {
+        let Some(shade) = &mut self.state.shade else { return Ok(()) };
+        if shade.shown == region {
+            return Ok(());
+        }
+        shade.shown = region;
+        self.paint_overlay()
     }
 
     fn close_overlay(&mut self) -> Result<(), DesktopError> {
+        self.state.shade = None;
+        self.state.overlay_from = None;
+        self.uncover(Kind::Overlay);
         Ok(())
     }
 }
@@ -616,6 +750,23 @@ struct Ignore;
 
 impl<I: Proxy> Dispatch2<I, State> for Ignore {
     fn event(&self, _: &mut State, _: &I, _: I::Event, _: &Connection, _: &QueueHandle<State>) {}
+}
+
+impl Dispatch2<ZwlrScreencopyFrameV1, State> for FrameData {
+    fn event(&self, _: &mut State, _: &ZwlrScreencopyFrameV1, event: zwlr_screencopy_frame_v1::Event, _: &Connection, _: &QueueHandle<State>) {
+        fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+            m.lock().unwrap_or_else(|e| e.into_inner())
+        }
+        match event {
+            zwlr_screencopy_frame_v1::Event::Buffer { format: WEnum::Value(format), width, height, stride } => {
+                *lock(&self.info) = Some((format, width, height, stride));
+            }
+            zwlr_screencopy_frame_v1::Event::Flags { flags: WEnum::Value(flags) } => *lock(&self.flags) = flags.bits(),
+            zwlr_screencopy_frame_v1::Event::Ready { .. } => *lock(&self.done) = Some(true),
+            zwlr_screencopy_frame_v1::Event::Failed => *lock(&self.done) = Some(false),
+            _ => {}
+        }
+    }
 }
 
 struct KeyboardData;
@@ -670,7 +821,12 @@ impl Dispatch2<wl_pointer::WlPointer, State> for PointerData {
                 if let Some((_, Some(shape))) = &state.pointer {
                     shape.set_shape(serial, wp_cursor_shape_device_v1::Shape::Default);
                 }
-                if let Some(p) = state.covers.iter().find(|c| !c.catcher && c.layer.wl_surface() == &surface) {
+                if let Some((_, Some(shape))) = &state.pointer
+                    && state.cover_of(&surface).is_some_and(|c| c.kind == Kind::Overlay)
+                {
+                    shape.set_shape(serial, wp_cursor_shape_device_v1::Shape::Crosshair);
+                }
+                if let Some(p) = state.cover_of(&surface).filter(|c| c.kind == Kind::Probe) {
                     let at = |o: i32, d: f64| (o as f64 + d).round().clamp(i16::MIN as f64, i16::MAX as f64) as i16;
                     state.probe_hit = Some((at(p.origin.0, surface_x), at(p.origin.1, surface_y)));
                 }
@@ -681,16 +837,35 @@ impl Dispatch2<wl_pointer::WlPointer, State> for PointerData {
                 if let Some(on) = &mut state.on {
                     (on.1, on.2) = (surface_x, surface_y);
                 }
-                if state.dragging && state.visible {
+                if let Some(root) = state.overlay_root() {
+                    state.inputs.push_back(Input::OverlayMotion { root });
+                } else if state.dragging && state.visible {
                     state.inputs.push_back(Input::PointerMoved);
                 }
             }
             wl_pointer::Event::Button { button, state: WEnum::Value(pressed), .. } => {
                 let Some(n) = button_number(button) else { return };
+                if state.shade.is_some() {
+                    let Some(root) = state.overlay_root() else { return };
+                    let pressed = pressed == wl_pointer::ButtonState::Pressed;
+                    match (n, pressed) {
+                        (1, true) => {
+                            state.overlay_from = state.on.as_ref().and_then(|(s, _, _)| state.cover_of(s)).map(|c| c.origin);
+                            state.inputs.push_back(Input::OverlayPress { root });
+                        }
+                        (1, false) => {
+                            state.inputs.push_back(Input::OverlayRelease { root });
+                            state.overlay_from = None;
+                        }
+                        (3, true) => state.inputs.push_back(Input::OverlayCancel),
+                        _ => {}
+                    }
+                    return;
+                }
                 if pressed == wl_pointer::ButtonState::Pressed
                     && state.visible
                     && let Some((on, _, _)) = &state.on
-                    && state.covers.iter().any(|c| c.catcher && c.layer.wl_surface() == on)
+                    && state.cover_of(on).is_some_and(|c| c.kind == Kind::Catcher)
                 {
                     state.inputs.push_back(Input::ClickOutside);
                     return;

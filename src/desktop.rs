@@ -50,7 +50,7 @@ pub trait Desktop {
     fn visible(&self) -> bool;
     fn grab_keyboard(&mut self) -> Result<bool, DesktopError>;
     fn follow_pointer(&mut self, on: bool) -> Result<(), DesktopError>;
-    fn capture(&self) -> Result<Capture, DesktopError>;
+    fn capture(&mut self) -> Result<Capture, DesktopError>;
     fn open_overlay(&mut self, capture: &Capture, accent: Color) -> Result<(), DesktopError>;
     fn overlay_box(&mut self, region: Option<Region>) -> Result<(), DesktopError>;
     fn close_overlay(&mut self) -> Result<(), DesktopError>;
