@@ -230,18 +230,25 @@ fn popup_window_maps_where_placed() {
     assert_eq!(conn.get_window_attributes(w.id).unwrap().reply().unwrap().map_state, MapState::UNMAPPED);
 }
 
-fn viewable_pock_windows() -> usize {
+fn pock_windows() -> Vec<GetGeometryReply> {
     let (conn, screen) = connect();
     let root = conn.setup().roots[screen].root;
-    let tree = conn.query_tree(root).unwrap().reply().unwrap();
+    let Ok(tree) = conn.query_tree(root).unwrap().reply() else { return Vec::new() };
     tree.children
         .iter()
-        .filter(|w| {
-            let class = conn.get_property(false, **w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64).unwrap().reply().unwrap();
-            let attrs = conn.get_window_attributes(**w).unwrap().reply().unwrap();
-            class.value.starts_with(b"pock\0") && attrs.map_state == MapState::VIEWABLE
+        .filter_map(|w| {
+            let class = conn.get_property(false, *w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64).ok()?.reply().ok()?;
+            let attrs = conn.get_window_attributes(*w).ok()?.reply().ok()?;
+            if !class.value.starts_with(b"pock\0") || attrs.map_state != MapState::VIEWABLE {
+                return None;
+            }
+            conn.get_geometry(*w).ok()?.reply().ok()
         })
-        .count()
+        .collect()
+}
+
+fn viewable_pock_windows() -> usize {
+    pock_windows().len()
 }
 
 fn run_xdotool(args: &[&str]) {
@@ -449,19 +456,7 @@ fn busy_daemon_still_counts_as_running() {
 }
 
 fn pock_geometry() -> Option<(i16, i16)> {
-    let (conn, screen) = connect();
-    let root = conn.setup().roots[screen].root;
-    let tree = conn.query_tree(root).unwrap().reply().unwrap();
-    tree.children.iter().find_map(|w| {
-        let class = conn.get_property(false, *w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64).unwrap().reply().unwrap();
-        let attrs = conn.get_window_attributes(*w).unwrap().reply().unwrap();
-        if class.value.starts_with(b"pock\0") && attrs.map_state == MapState::VIEWABLE {
-            let g = conn.get_geometry(*w).unwrap().reply().unwrap();
-            Some((g.x, g.y))
-        } else {
-            None
-        }
-    })
+    pock_windows().first().map(|g| (g.x, g.y))
 }
 
 #[test]
@@ -522,17 +517,7 @@ fn reopened_popup_follows_again() {
 }
 
 fn pock_size() -> Option<(u16, u16)> {
-    let (conn, screen) = connect();
-    let root = conn.setup().roots[screen].root;
-    let tree = conn.query_tree(root).unwrap().reply().unwrap();
-    tree.children.iter().find_map(|w| {
-        let class = conn.get_property(false, *w, AtomEnum::WM_CLASS, AtomEnum::STRING, 0, 64).unwrap().reply().unwrap();
-        let attrs = conn.get_window_attributes(*w).unwrap().reply().unwrap();
-        (class.value.starts_with(b"pock\0") && attrs.map_state == MapState::VIEWABLE).then(|| {
-            let g = conn.get_geometry(*w).unwrap().reply().unwrap();
-            (g.width, g.height)
-        })
-    })
+    pock_windows().first().map(|g| (g.width, g.height))
 }
 
 fn load_resources(text: &str) {
