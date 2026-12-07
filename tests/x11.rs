@@ -371,8 +371,35 @@ fn viewable_pock_windows() -> usize {
         .count()
 }
 
+fn run_xdotool(args: &[&str]) {
+    if !args.is_empty() {
+        assert!(std::process::Command::new("xdotool").args(args).status().unwrap().success());
+    }
+}
+
+fn move_pointer(conn: &RustConnection, screen: usize, x: i16, y: i16) {
+    use x11rb::protocol::xtest::ConnectionExt as _;
+    let root = conn.setup().roots[screen].root;
+    conn.xtest_fake_input(MOTION_NOTIFY_EVENT, 0, x11rb::CURRENT_TIME, root, x, y, 0).unwrap();
+    conn.get_input_focus().unwrap().reply().unwrap();
+}
+
 fn xdotool(args: &[&str]) {
-    assert!(std::process::Command::new("xdotool").args(args).status().unwrap().success());
+    let (conn, screen) = connect();
+    let mut rest: Vec<&str> = Vec::new();
+    let mut i = 0;
+    while i < args.len() {
+        if args[i] == "mousemove" && i + 2 < args.len() {
+            run_xdotool(&rest);
+            rest.clear();
+            move_pointer(&conn, screen, args[i + 1].parse().unwrap(), args[i + 2].parse().unwrap());
+            i += 3;
+        } else {
+            rest.push(args[i]);
+            i += 1;
+        }
+    }
+    run_xdotool(&rest);
 }
 
 fn has_arabic(s: &str) -> bool {
